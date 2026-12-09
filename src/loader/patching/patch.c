@@ -8,6 +8,7 @@
 #endif
 #include <glad/gl.h>
 #include <stdbool.h>
+#include "../../minhook/include/MinHook.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -40,6 +41,8 @@
 #include "../graphics/admBridge.h"
 #include "flowControl.h"
 #include "patchNetwork.h"
+#include "../redirections/lanLink.h"
+#include "../redirections/writeDir.h"
 #include "../log/log.h"
 #include <time.h>
 
@@ -302,6 +305,250 @@ static void idFeedbackInstall(void)
 // values there; here it holds the loader's leftovers (pointers read as floats): the rival starts at 1e12, the race
 // thread loops on a NaN odometer (Maximum Tune 3, MSVC) or crashes in the movie (3DX+). The failed read now keeps
 // the zeros the function begins with, as a found "StartConfig" would have overwritten.
+// [Game.mt3] LINK = AUTO: clTestMode::getPcbId (0 for cabinet 1, the field the test menu sets) and
+// clTestMode::getTotalMachine (the cabinets linked now) from the link found on the network (lanLink.c)
+static int mt3LinkPcbId(void)
+{
+    return lanLinkCabinet() - 1;
+}
+
+static int mt3LinkTotalMachine(void)
+{
+    static int said;
+    int total = lanLinkCount();
+    if (total != said)
+        log_warn("Link: AUTO: TOTAL MACHINE %d, this cabinet PCB ID %d", total, lanLinkCabinet() - 1);
+    said = total;
+    return total;
+}
+
+// Dead Heat's engine (Dead Heat, Maximum Heat 3D), [Game.<short name>] LINK = AUTO: clNet::setPcbId (0 for cabinet 1)
+// and clNet::setTotalMachine given the link's (lanLink.c) whatever the test menu passes; getTotalMachine the
+// cabinets linked now, a cabinet started later joining
+static void (*namcoSetPcbIdOriginal)(void *net, int id);
+static void (*namcoSetTotalMachineOriginal)(void *net, int total);
+
+static void namcoLinkSetPcbId(void *net, int id)
+{
+    if (id != lanLinkCabinet() - 1)
+        log_warn("Link: AUTO: PCB ID %d of the test menu made %d", id, lanLinkCabinet() - 1);
+    namcoSetPcbIdOriginal(net, lanLinkCabinet() - 1);
+}
+
+static void namcoLinkSetTotalMachine(void *net, int total)
+{
+    (void)total;
+    namcoSetTotalMachineOriginal(net, mt3LinkTotalMachine());
+}
+
+static void namcoLinkAuto(size_t setPcbId, size_t setTotalMachine, size_t getTotalMachine)
+{
+    if (getConfig()->lanLink != 1)
+        return;
+    if (!lanLinkStart(4))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return;
+    }
+    namcoSetPcbIdOriginal = trampolineHook((void *)setPcbId, namcoLinkSetPcbId, 0);
+    namcoSetTotalMachineOriginal = trampolineHook((void *)setTotalMachine, namcoLinkSetTotalMachine, 0);
+    detourFunction(getTotalMachine, mt3LinkTotalMachine);
+}
+
+// Gaelco's link settings, [Game.<short name>] LINK = AUTO (redirections/lanLink.c): their switch.bin (both saves,
+// save0 and save1), a 16-byte header (cd ab 34 12, 0, its save count, the sum of the data's signed bytes) then
+// Switch::sw, whose 32-bit fields at the given offsets are set; the sum made again. The number of files changed
+static int gaelcoSwitchSet(const char *const paths[2], const int offsets[], const uint32_t values[], int count)
+{
+    int changed = 0;
+    for (int s = 0; s < 2; s++)
+    {
+        char path[MAX_PATH];
+        ConvertPath(path, paths[s], sizeof(path));
+        FILE *f = writeDirFopen(path, "r+b");
+        if (!f)
+            continue;
+        static unsigned char data[4096];
+        size_t length = fread(data, 1, sizeof(data), f);
+        static const unsigned char magic[4] = {0xcd, 0xab, 0x34, 0x12};
+        int ok = length >= 16 && memcmp(data, magic, 4) == 0;
+        for (int i = 0; i < count && ok; i++)
+            ok = 16 + offsets[i] + 4 <= (int)length;
+        if (ok)
+        {
+            for (int i = 0; i < count; i++)
+                memcpy(data + 16 + offsets[i], &values[i], 4);
+            int32_t sum = 0;
+            for (size_t i = 16; i < length; i++)
+                sum += (signed char)data[i];
+            memcpy(data + 12, &sum, 4);
+            fseek(f, 0, SEEK_SET);
+            fwrite(data, 1, length, f);
+            changed++;
+        }
+        fclose(f);
+    }
+    return changed;
+}
+
+// Tokyo Cop: its mode (+0x28: 1 master, 2 slave) and the master's address (+0x34, as the game keeps it: 90.0.0.232 is
+// 0x5a0000e8), its own at +0x2c; Championship Tuning Race: its link number (+0x5c, 1 to 4, 0 alone)
+static void gaelcoLinkAuto(void)
+{
+    if (getConfig()->lanLink != 1 || (gId != TOKYO_COP && gId != GAELCO_TUNING_RACE))
+        return;
+    if (!lanLinkStart(gId == TOKYO_COP ? 2 : 4))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return;
+    }
+    int k = lanLinkCabinet(), total = lanLinkStartCount(), changed;
+    if (gId == TOKYO_COP)
+    {
+        static const char *const paths[2] = {"/home/save0/switch.bin", "/home/save1/switch.bin"};
+        static const int offsets[3] = {0x28, 0x2c, 0x34};
+        uint32_t values[3] = {total < 2 ? 0u : k == 1 ? 1u : 2u, ntohl(lanLinkAddress(k)), ntohl(lanLinkAddress(1))};
+        changed = gaelcoSwitchSet(paths, offsets, values, 3);
+        log_warn("Link: AUTO: Tokyo Cop %s (%d cabinet(s)), %d switch.bin set", total < 2 ? "alone" : k == 1 ? "master" : "slave", total,
+                 changed);
+    }
+    else
+    {
+        static const char *const paths[2] = {"save0/switch.bin", "save1/switch.bin"};
+        static const int offsets[1] = {0x5c};
+        uint32_t values[1] = {total < 2 ? 0u : (uint32_t)k};
+        changed = gaelcoSwitchSet(paths, offsets, values, 1);
+        log_warn("Link: AUTO: Tuning Race link %u (%d cabinet(s)), %d switch.bin set", values[0], total, changed);
+    }
+    if (!changed)
+        log_warn("Link: AUTO: no switch.bin found to set (the test menu makes it): the test menu decides");
+}
+
+// Hummer Extreme (DVP-0079), [Game.hummer-ext] LINK = AUTO (redirections/lanLink.c): InitCall1 copies its backup's
+// LINK ID (clBackup +0x50, 0 for the first cabinet) to clSqAppConf +8, then calls clSqAppConf::setTotalMachine(this,
+// its backup's TOTAL MACHINE, +0x54), which sets +0xc and the linked flag (+4, TOTAL above 1). Replaced: the link's
+// number - 1 and the cabinets started within the launch window, in clSqAppConf and in the backup; its four
+// addresses (IP_CAB1 to 4) the cabinets found
+static void hummerLinkSetTotalMachine(uint8_t *conf, int total)
+{
+    (void)total;
+    int id = lanLinkCabinet() - 1, count = lanLinkStartCount();
+    *(int *)(conf + 8) = id;
+    *(int *)(conf + 0xc) = count;
+    conf[4] = count > 1;
+    uint8_t *backup = *(uint8_t **)0x0a55dcd8;
+    if (backup)
+    {
+        *(int *)(backup + 0x50) = id;
+        *(int *)(backup + 0x54) = count;
+    }
+    log_warn("Link: AUTO: Hummer's LINK ID %d, TOTAL MACHINE %d", id + 1, count);
+}
+
+static void hummerLinkAuto(size_t addresses)
+{
+    static char text[4][16];
+    if (getConfig()->lanLink != 1)
+        return;
+    if (!lanLinkStart(4))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return;
+    }
+    for (int k = 1; k <= 4; k++)
+    {
+        struct in_addr a;
+        a.s_addr = lanLinkAddress(k);
+        if (!a.s_addr)
+            continue;
+        snprintf(text[k - 1], sizeof(text[k - 1]), "%s", inet_ntoa(a));
+        setVariable(addresses + 4 * (k - 1), (size_t)(void *)text[k - 1]);
+    }
+    detourFunction(0x08159214, hummerLinkSetTotalMachine);
+}
+
+// SEGA Race TV, [Game.srtv] LINK = AUTO (redirections/lanLink.c): its connection scene takes its cabinet ID (0 the
+// MAIN, 1 to 3 the SUBs, 4 Stand Alone) from CGameAssignSetting::GetCabinetID only, then sets its address to
+// 192.168.49.<ID + 1> (inet_addr, patchNetwork.c, turns 192.168.49.k into cabinet k's). Replaced: the link's number
+// - 1, Stand Alone when this cabinet started alone; the test menu's setting stays as saved
+static int srtvLinkCabinetId(void)
+{
+    return lanLinkStartCount() > 1 ? lanLinkCabinet() - 1 : 4;
+}
+
+static void srtvLinkAuto(void)
+{
+    if (getConfig()->lanLink != 1)
+        return;
+    if (!lanLinkStart(4))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return;
+    }
+    detourFunction(0x08178850, srtvLinkCabinetId);
+    if (lanLinkStartCount() > 1)
+        log_warn("Link: AUTO: Race TV's cabinet ID %d (%s)", lanLinkCabinet(), lanLinkCabinet() == 1 ? "MAIN" : "SUB");
+    else
+        log_warn("Link: AUTO: Race TV alone, Stand Alone");
+}
+
+// OutRun 2 SP SDX Rev A, [Game.or2sp] LINK = AUTO (redirections/lanLink.c): InitNetwork reads its LINK ID and TOTAL
+// MACHINE from asgGetLinkId and asgGetTotalMachine (the test menu's GAME ASSIGNMENTS), replaced by the link's number
+// and the cabinets started within the launch window (alone: 1, no link). nlCbPrepare takes this cabinet's address and
+// netmask (the EEPROM's) for its broadcast, and makes the other cabinets' addresses from its own (address - LINK ID +
+// n, 0x8670c70 and their text at 0x8670c80), which recvThread compares with each datagram's source: the address and
+// netmask become this PC's, the table the cabinets found, whatever their addresses
+static int (*or2NlCbPrepareOriginal)(uint8_t *stat);
+
+static int or2LinkId(void)
+{
+    return lanLinkStartCount() > 1 ? lanLinkCabinet() : 1;
+}
+
+static int or2LinkTotalMachine(void)
+{
+    return lanLinkStartCount() > 1 ? lanLinkStartCount() : 1;
+}
+
+static int or2LinkPrepare(uint8_t *stat)
+{
+    uint32_t lan = lanLinkAddress(lanLinkCabinet()), mask = 0, unused;
+    if (!sharedLanAddress(&unused, &mask))
+        mask = htonl(0xffffff00);
+    struct in_addr a;
+    a.s_addr = lan;
+    snprintf((char *)stat + 0x28, 16, "%s", inet_ntoa(a));
+    a.s_addr = mask;
+    snprintf((char *)stat + 0x38, 16, "%s", inet_ntoa(a));
+    int ok = or2NlCbPrepareOriginal(stat);
+    int total = *(int *)(stat + 4);
+    for (int i = 0; ok && i < total && i < 4; i++)
+    {
+        a.s_addr = lanLinkAddress(i + 1);
+        if (!a.s_addr)
+            continue;
+        ((uint32_t *)0x08670c70)[i] = a.s_addr;
+        snprintf((char *)0x08670c80 + 16 * i, 16, "%s", inet_ntoa(a));
+    }
+    log_warn("Link: AUTO: OutRun 2's network, %s node %d of %d", ok ? "ready" : "refused", *(int *)(stat + 8) + 1, total);
+    return ok;
+}
+
+static void or2LinkAuto(void)
+{
+    if (getConfig()->lanLink != 1)
+        return;
+    if (!lanLinkStart(4))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return;
+    }
+    detourFunction(0x080598c2, or2LinkId);
+    detourFunction(0x080598d6, or2LinkTotalMachine);
+    or2NlCbPrepareOriginal = trampolineHook((void *)0x08107924, or2LinkPrepare, 0);
+    log_warn("Link: AUTO: OutRun 2's LINK ID %d, TOTAL MACHINE %d", or2LinkId(), or2LinkTotalMachine());
+}
+
 static void mt3RivalFeatureFix(void)
 {
     const uint8_t *function = findStaticFnAddr("_ZN2yt13CConfigLoader20GetStoryRivalFeatureEPKc10ECharacteri");
@@ -687,10 +934,149 @@ int patchSO(uintptr_t base, const char *soPath)
 }
 #endif
 
+// Initial D 5, a new card's home area (seqCreateCard::tickHomeAreaInfo): with the server box in use, the screen
+// shows the home area at this+0x98, an index into the areas from region 0x2f (CHN) to 0x35 ("***", the export's
+// default). The constructor sets it (ALL.Net region - 0x2f) only when ALL.Net is authorized at that moment, and
+// checkAuthResponce leaves the region unset for country JPN: the index was then garbage and the game crashed
+// reading the area's name right after the driver's name. An index out of 0..6 becomes 6, "***".
+#define ID5_HOME_AREA_OFFSET 0x98
+#define ID5_HOME_AREAS 7
+static void (*id5TickHomeAreaInfoOri)(void *self) = NULL;
+
+static void id5TickHomeAreaInfo(void *self)
+{
+    int32_t *area = (int32_t *)((uint8_t *)self + ID5_HOME_AREA_OFFSET);
+    if (*area < 0 || *area >= ID5_HOME_AREAS)
+    {
+        log_warn("Initial D 5: home area %d out of range, \"***\" used", *area);
+        *area = ID5_HOME_AREAS - 1;
+    }
+    id5TickHomeAreaInfoOri(self);
+}
+
+static void id5HomeAreaFix(void)
+{
+    uint8_t *fn = (uint8_t *)findStaticFnAddr("_ZN13seqCreateCard16tickHomeAreaInfoEv");
+    if (!fn)
+        return;
+    // The read this hook guards: mov edx,[esi+0x98]; lea eax,[edx+edx]
+    static const uint8_t read[] = {0x8b, 0x96, ID5_HOME_AREA_OFFSET, 0x00, 0x00, 0x00, 0x8d, 0x04, 0x12};
+    for (int i = 0; i < 0x600; i++)
+    {
+        if (memcmp(fn + i, read, sizeof(read)) == 0)
+        {
+            if (MH_CreateHook(fn, (void *)id5TickHomeAreaInfo, (void **)&id5TickHomeAreaInfoOri) != MH_OK)
+                log_warn("Initial D 5: home area hook failed");
+            return;
+        }
+    }
+    log_warn("Initial D 5: seqCreateCard::tickHomeAreaInfo not recognized, home area not guarded");
+}
+
+// Initial D 4 and 5: [Network] ID_SEAT, the cabinet's seat, in place of the one kept in its backup EEPROM (the test
+// menu's SEAT NUMBER: byte 0x23, 0 alone, 1, 2; id4/id5::cBackup_eeprom::getSeatNumber, cdecl, this on the stack).
+// Every reader of the seat (the network's addresses, the pairing, the test menu) asks that function
+static int idSeatValue = -1;
+static int idGetSeatNumber(void *eeprom)
+{
+    (void)eeprom;
+    static int logged;
+    if (!logged++)
+        log_warn("Initial D: the game asked its seat: %d", idSeatValue);
+    return idSeatValue;
+}
+
+// Initial D 4 Export Rev B to D and Initial D 5 Export 2.0, [Game.<short name>] LINK = AUTO (redirections/lanLink.c): two seats. The link's
+// number is the seat (ID_SEAT 1 or 2), the two cabinets' addresses ID_IP_SEAT_1 and 2; a cabinet started alone plays
+// alone (ID_SEAT S), whatever the test menu says
+static void idLinkAuto(void)
+{
+    EmulatorConfig *config = getConfig();
+    // The versions whose seats' addresses are patched below
+    if (config->lanLink != 1 || (gId != INITIALD_4_EXP_SBNK_REVB && gId != INITIALD_4_EXP_SBNK_REVC &&
+                                 gId != INITIALD_4_EXP_SBNK_REVD && gId != INITIALD_5_EXP20_SBTS && gId != INITIALD_5_EXP20_SBTS_REVA))
+        return;
+    if (!lanLinkStart(2))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return;
+    }
+    if (lanLinkStartCount() > 1 && lanLinkAddress(1) && lanLinkAddress(2))
+    {
+        struct in_addr a;
+        snprintf(config->idSeat, sizeof(config->idSeat), "%d", lanLinkCabinet());
+        a.s_addr = lanLinkAddress(1);
+        snprintf(config->idIpSeat1, sizeof(config->idIpSeat1), "%s", inet_ntoa(a));
+        a.s_addr = lanLinkAddress(2);
+        snprintf(config->idIpSeat2, sizeof(config->idIpSeat2), "%s", inet_ntoa(a));
+        log_warn("Link: AUTO: Initial D's seat %d, seats at %s and %s", lanLinkCabinet(), config->idIpSeat1, config->idIpSeat2);
+    }
+    else
+    {
+        strcpy(config->idSeat, "S");
+        log_warn("Link: AUTO: Initial D alone");
+    }
+}
+
+static void idSeatOverride(void)
+{
+    const char *seat = getConfig()->idSeat;
+    if (!seat[0])
+        return;
+    idSeatValue = seat[0] == '1' ? 1 : seat[0] == '2' ? 2 : 0;
+    static const char *names[] = {"_ZN3id514cBackup_eeprom13getSeatNumberEv", "_ZN3id414cBackup_eeprom13getSeatNumberEv"};
+    for (int i = 0; i < 2; i++)
+    {
+        void *fn = findStaticFnAddr(names[i]);
+        if (!fn)
+            continue;
+        if (MH_CreateHook(fn, (void *)idGetSeatNumber, NULL) == MH_OK)
+            log_warn("Initial D: seat %s (ID_SEAT), not the test menu's", idSeatValue == 1 ? "1" : idSeatValue == 2 ? "2" : "alone");
+        else
+            log_warn("Initial D: the seat's hook failed, the test menu's kept");
+        return;
+    }
+    log_warn("Initial D: cBackup_eeprom::getSeatNumber not found, ID_SEAT ignored");
+}
+
+// Initial D 5 with the server box in use (isUseServerBox): seqInitNetwork::tickInitStoreNetwork waits up to 180 s
+// (add eax,0x2bf20) for the shop's server box (cStoreMonitor), "Initializing IN-SHOP Network...", then goes on without
+// it. There is no box here: 5 s, then ALL.Net (ArcServer) as before.
+static void id5StoreNetworkWait(void)
+{
+    // The step's own function, and its copy inlined in seqInitNetwork::onTick (the one that runs)
+    static const char *fns[] = {"_ZN14seqInitNetwork20tickInitStoreNetworkEv", "_ZN14seqInitNetwork6onTickEPv"};
+    static const uint8_t wait[] = {0x05, 0x20, 0xbf, 0x02, 0x00};
+    int patched = 0;
+    for (int f = 0; f < 2; f++)
+    {
+        uint8_t *fn = (uint8_t *)findStaticFnAddr(fns[f]);
+        for (int i = 0; fn && i < 0x600; i++)
+        {
+            if (memcmp(fn + i, wait, sizeof(wait)) == 0)
+            {
+                patchMemoryFromString((size_t)(fn + i + 1), "88130000"); // 5000 ms
+                patched++;
+            }
+        }
+    }
+    if (patched == 0)
+        log_warn("Initial D 5: tickInitStoreNetwork not recognized, the server box wait stays 180 s");
+}
+
 int initPatch()
 {
     EmulatorConfig *config = getConfig();
     int GPUVendor = getConfig()->GPUVendor;
+
+    if (config->gameGroup == GROUP_ID5)
+    {
+        id5HomeAreaFix();
+        id5StoreNetworkWait();
+    }
+    idLinkAuto(); // [Game.<short name>] LINK = AUTO, before the seat and its addresses are read
+    if (config->gameGroup == GROUP_ID5 || config->gameGroup == GROUP_ID4_EXP || config->gameGroup == GROUP_ID4_JAP)
+        idSeatOverride();
 
     switch (gId)
     {
@@ -1148,6 +1534,7 @@ int initPatch()
 
             // Set IPs
             hummerSetIPs(0x09c2fe90);
+            hummerLinkAuto(0x09c2fe90); // [Game.hummer-ext] LINK = AUTO
 
             // Forces FFB command output
             if (getConfig()->emulateDriveboard)
@@ -1286,7 +1673,7 @@ int initPatch()
             }
             detourFunction(0x08264e7a, stubRetOne); // isExistNewerSource (forces shader recompilation)
 
-            if (getConfig()->enableNetworkPatches && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
+            if ((getConfig()->enableNetworkPatches || lanLinkCabinet()) && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
             {
                 uint32_t ipSeat1, ipSeat2;
                 if (inet_pton(AF_INET, getConfig()->idIpSeat1, &ipSeat1) != 1 || inet_pton(AF_INET, getConfig()->idIpSeat2, &ipSeat2) != 1)
@@ -1366,7 +1753,7 @@ int initPatch()
             }
             detourFunction(0x08264f62, stubRetOne); // isExistNewerSource (forces shader recompilation)
 
-            if (getConfig()->enableNetworkPatches && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
+            if ((getConfig()->enableNetworkPatches || lanLinkCabinet()) && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
             {
                 uint32_t ipSeat1, ipSeat2;
                 if (inet_pton(AF_INET, getConfig()->idIpSeat1, &ipSeat1) != 1 || inet_pton(AF_INET, getConfig()->idIpSeat2, &ipSeat2) != 1)
@@ -1449,7 +1836,7 @@ int initPatch()
             }
             detourFunction(0x08266098, stubRetOne); // isExistNewerSource (forces shader recompilation)
 
-            if (getConfig()->enableNetworkPatches && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
+            if ((getConfig()->enableNetworkPatches || lanLinkCabinet()) && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
             {
                 uint32_t ipSeat1, ipSeat2;
                 if (inet_pton(AF_INET, getConfig()->idIpSeat1, &ipSeat1) != 1 || inet_pton(AF_INET, getConfig()->idIpSeat2, &ipSeat2) != 1)
@@ -2052,7 +2439,7 @@ int initPatch()
             patchMemoryFromString(0x0845843b, "eb60");         // tickInitAddress
             patchMemoryFromString(0x08455584, "C0270900");     // tickInitStoreNetwork
             detourFunction(0x08943eb6, stubRetZero);           // amOsinfoExecDhcpNic
-            detourFunction(0x085135e0, stubRetZero);           // isUseServerBox
+            detourFunction(0x085135e0, stubRetOne);            // isUseServerBox: online, ArcServer answers ALL.Net and INID
             patchMemoryFromString(0x084592be, "30B5E3");       // seqInitWheel
             detourFunction(0x084fa3ae, stubRetZero);           // doesNeedRollerCleaning
             detourFunction(0x084fa3ca, stubRetZero);           // doesNeedStockerCleaning
@@ -2089,7 +2476,7 @@ int initPatch()
             detourFunction(0x08397224, stubRetOne);  // isExistNewerSource
             patchMemoryFromString(0x08761a7e, "00"); // Fix cutscenes
 
-            if (getConfig()->enableNetworkPatches && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
+            if ((getConfig()->enableNetworkPatches || lanLinkCabinet()) && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
             {
                 uint32_t ipSeat1, ipSeat2;
                 if (inet_pton(AF_INET, getConfig()->idIpSeat1, &ipSeat1) != 1 || inet_pton(AF_INET, getConfig()->idIpSeat2, &ipSeat2) != 1)
@@ -2155,7 +2542,7 @@ int initPatch()
             patchMemoryFromString(0x084587cb, "eb60");         // tickInitAddress
             patchMemoryFromString(0x08455914, "C0270900");     // tickInitStoreNetwork
             detourFunction(0x08944106, stubRetZero);           // amOsinfoExecDhcpNic
-            detourFunction(0x08513810, stubRetZero);           // isUseServerBox
+            detourFunction(0x08513810, stubRetOne);            // isUseServerBox: online, ArcServer answers ALL.Net and INID
             patchMemoryFromString(0x0845964e, "40b3e3");       // seqInitWheel
             detourFunction(0x084fa5de, stubRetZero);           // doesNeedRollerCleaning
             detourFunction(0x084fa5fa, stubRetZero);           // doesNeedStockerCleaning
@@ -2191,7 +2578,7 @@ int initPatch()
             detourFunction(0x083973a4, stubRetOne);  // isExistNewerSource
             patchMemoryFromString(0x08761cce, "00"); // Fix cutscenes
 
-            if (getConfig()->enableNetworkPatches && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
+            if ((getConfig()->enableNetworkPatches || lanLinkCabinet()) && strcmp(getConfig()->idIpSeat1, "") != 0 && strcmp(getConfig()->idIpSeat2, "") != 0)
             {
                 uint32_t ipSeat1, ipSeat2;
                 if (inet_pton(AF_INET, getConfig()->idIpSeat1, &ipSeat1) != 1 || inet_pton(AF_INET, getConfig()->idIpSeat2, &ipSeat2) != 1)
@@ -2423,7 +2810,7 @@ int initPatch()
 
             patchMemoryFromString(0x0845493b, "eb60"); // tickInitAddress
             detourFunction(0x0893dd02, stubRetZero);   // amOsinfoExecDhcpNic
-            detourFunction(0x0850fba0, stubRetZero);   // isUseServerBox
+            detourFunction(0x0850fba0, stubRetOne);    // isUseServerBox: online, ArcServer answers ALL.Net and INID
 
             // Mesa Patches
             if (GPUVendor != NVIDIA_GPU)
@@ -2853,6 +3240,7 @@ int initPatch()
                 detourFunction(0x0804d0a8, gl_BeginOcclusionQueryNV);  // Replaces glBeginOcclusionQueryNV
             }
             detourFunction(0x0804d148, or2snprintf); // Fixes a bug in snprintf libc 2.39??
+            or2LinkAuto();                           // [Game.or2sp] LINK = AUTO
 
             // Only apply these patches if skipOutrunCabinetCheck is enabled, for a cabinet without a drive board. The
             // emulated board passes the checks: skipping the steering wheel's as well left the wheel without force
@@ -3126,6 +3514,7 @@ int initPatch()
             detourFunction(0x084BADC8, dhHaspRead);
             detourFunction(0x084BA248, dhHaspDecrypt);
             detourFunction(0x08458500, dhLinkGroupId);
+            namcoLinkAuto(0x08452820, 0x084528D0, 0x08452910); // [Game.deadheat] LINK = AUTO
             patchMemoryFromString(0x0845D9D0, "c3"); // the network object's teardown
             patchMemoryFromString(0x08465C70, "c3"); // the audio object's teardown
             deadHeatIoInstall();                     // the cabinet's I/O and wheel boards
@@ -3175,6 +3564,17 @@ int initPatch()
                 detourFunction((size_t)noCardDevice, stubRetOne);
             if (getConfig()->noCardReader && enableCardDevice)
                 detourFunction((size_t)enableCardDevice, stubRetZero);
+            // [Game.mt3] LINK = AUTO: the cabinets found on the network (lanLink.c), the first started is 1; PCB ID
+            // (0 for cabinet 1) and TOTAL MACHINE taken from them whatever the test menu says
+            void *pcbId = findStaticFnAddr("_ZNK10clTestMode8getPcbIdEv");
+            void *totalMachine = findStaticFnAddr("_ZNK10clTestMode15getTotalMachineEv");
+            if (getConfig()->lanLink == 1 && pcbId && totalMachine && lanLinkStart(4))
+            {
+                detourFunction((size_t)pcbId, mt3LinkPcbId);
+                detourFunction((size_t)totalMachine, mt3LinkTotalMachine);
+            }
+            else if (getConfig()->lanLink == 1)
+                log_warn("Link: LINK = AUTO not applied (clTestMode not found or no network): the test menu decides");
             // Maximum Tune 3DX+: its data/config.lua says JAMMA = FALSE (the keyboard instead of the N2 board): the
             // board's branch taken whatever it says, in clMain::init and both clMain::clMain
             if (gId == WANGAN_MIDNIGHT_MT3DX)
@@ -3193,6 +3593,7 @@ int initPatch()
         case GAELCO_TUNING_RACE:
         {
             gaelcoIoInstall(); // their interface board, reached through Gaelco's system calls
+            gaelcoLinkAuto();  // [Game.tokyocop] / [Game.gaelcotuning] LINK = AUTO
         }
         break;
         case CRUISN_BLAST:
@@ -3208,6 +3609,7 @@ int initPatch()
             detourFunction(0x085939E8, dhHaspRead);
             detourFunction(0x08592E68, dhHaspDecrypt);
             detourFunction(0x08530EF0, dhLinkGroupId);
+            namcoLinkAuto(0x0852B0D0, 0x0852B180, 0x0852B1C0); // [Game.maxheat3d] LINK = AUTO
             patchMemoryFromString(0x08536480, "c3"); // the network object's teardown
             patchMemoryFromString(0x0853E830, "c3"); // the audio object's teardown
             deadHeatIoInstall();
@@ -3246,6 +3648,12 @@ int initPatch()
             // patchMemoryFromString(0x0817f8e5, "ebc5");
 
             // Network
+            if (rtunedLinkAuto()) // [Game.r-tuned] LINK = AUTO: the SRAM's link settings and addresses the link's
+            {
+                if (rtunedGetCabs() > 1)
+                    detourFunction(0x08051088, rtunedBind);
+                break;
+            }
             rtunedGetLinkIdandCabs();
             if (rtunedGetCabs() == 1)
                 break;
@@ -3317,6 +3725,7 @@ int initPatch()
             detourFunction(0x084d4485, amDipswGetData);
             patchMemoryFromString(0x0804edb2, "9090909090"); //__intel_new_proc_init_P
             detourFunction(0x08178e6c, stubRetOne);          // _ZN7am_ctrl18SetNetworkAddrEth0Ejj.
+            srtvLinkAuto();                                  // [Game.srtv] LINK = AUTO
 
             detourFunction(0x0804e594, gl_XGetProcAddressARB);
             srtvElfShaderPatcher();

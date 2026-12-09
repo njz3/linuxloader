@@ -10,6 +10,7 @@ void hummerSetIPs(size_t firstAddress);
 int rtunedGetCabs();
 void rtunedGetLinkIdandCabs();
 void rtunedSetIPs();
+int rtunedLinkAuto(void);
 int rtunedBind(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 const char *nirinGetIPString(int index);
 int getHostByName(struct in_addr *param_1, const char *param_2);

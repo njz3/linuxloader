@@ -23,11 +23,20 @@
 // key (CardInsert, F7) offers the card of [Cards] CARDFILE_01 at the reader's slot, or takes it back; the game takes
 // it in when it waits for a card, and ejects it at the end. A card from the dispenser is a new file: CARDFILE_01 when
 // there is none, else the same name numbered. What the game writes is saved at once, through the write folder.
+//
+// With [Cards] ARCSERVER and AIME_ACCESS_CODE, the player's card is kept on ArcServer (its card store,
+// /rawthrills/profile/wmmt3|wmmt3dxp/<access code>), as Initial D 4 and 5's (idCardServer.c): one card per access code,
+// arcserver-cards/<game>-<code>.crd in place of CARDFILE_01, read from the server when the game starts and sent back
+// each time the game writes it (a "not-sent" mark when the server cannot be reached, sent at the next start). A card
+// from the dispenser becomes that access code's card.
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <SDL3/SDL.h>
 
 #include "n2CardPrinter.h"
 #include "../../config/config.h"
@@ -35,6 +44,7 @@
 #include "../../log/log.h"
 #include "../../patching/flowControl.h"
 #include "../../redirections/writeDir.h"
+#include "../lindbergh/idCardServer.h"
 
 #define STX 0x02
 #define ETX 0x03
@@ -75,6 +85,136 @@ static int responseLength;
 static uint8_t lastLogged[4];
 static uint8_t output[FRAME_MAX * 2]; // what the game reads next
 static int outputLength;
+
+// --- ArcServer: the access code's card
+
+static char serverGame[16]; // wmmt3, wmmt3dxp; empty: the cards are CARDFILE_01's files only
+static char serverCode[32];
+static char serverCard[MAX_PATH_LENGTH];    // arcserver-cards/<game>-<code>.crd, through the write folder
+static char serverPending[MAX_PATH_LENGTH]; // its "not-sent" mark
+static SDL_Semaphore *uploadWanted = NULL;
+
+// The card the key offers: the access code's, else CARDFILE_01
+static const char *playerCard(void)
+{
+    return serverGame[0] ? serverCard : getConfig()->cardFile1;
+}
+
+static int readWhole(const char *path, uint8_t *buffer, int size)
+{
+    FILE *file = writeDirFopen(path, "rb");
+    if (!file)
+        return -1;
+    int n = (int)fread(buffer, 1, size, file);
+    fclose(file);
+    return n;
+}
+
+static void serverMark(bool pending)
+{
+    if (!pending)
+    {
+        writeDirRemove(serverPending);
+        return;
+    }
+    FILE *file = writeDirFopen(serverPending, "wb");
+    if (file)
+        fclose(file);
+}
+
+static bool serverUpload(void)
+{
+    uint8_t card[4096];
+    int n = readWhole(serverCard, card, sizeof(card));
+    if (n <= 0 || n == (int)sizeof(card))
+    {
+        log_warn("Card reader-printer: the card %s cannot be read (%d bytes), not sent", serverCard, n);
+        return false;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), "/rawthrills/profile/%s/%s", serverGame, serverCode);
+    int status = arcServerRequest("PUT", path, card, n, NULL, 0, NULL);
+    if (status != 200)
+    {
+        log_warn("Card reader-printer: sending the card to ArcServer failed (%d), kept here and sent next time", status);
+        return false;
+    }
+    serverMark(false);
+    log_warn("Card reader-printer: card %s saved on ArcServer", serverCode);
+    return true;
+}
+
+// The server's card read at the start (or the one kept here sent first), then each card written sent
+static int serverThread(void *unused)
+{
+    (void)unused;
+    FILE *pending = writeDirFopen(serverPending, "rb");
+    uint8_t card[4096];
+    int kept = readWhole(serverCard, card, sizeof(card));
+    if (pending)
+    {
+        fclose(pending);
+        log_warn("Card reader-printer: the last card was not sent, sending it");
+        serverUpload();
+    }
+    else
+    {
+        int n = 0;
+        char path[128];
+        snprintf(path, sizeof(path), "/rawthrills/profile/%s/%s", serverGame, serverCode);
+        int status = arcServerRequest("GET", path, NULL, 0, card, sizeof(card), &n);
+        if (status == 200 && n > 0 && n < (int)sizeof(card))
+        {
+            FILE *file = writeDirFopen(serverCard, "wb");
+            if (file)
+            {
+                fwrite(card, 1, n, file);
+                fclose(file);
+            }
+            log_warn("Card reader-printer: card %s read from ArcServer (%d bytes)", serverCode, n);
+        }
+        else if (status == 404 && kept > 0)
+        {
+            log_warn("Card reader-printer: ArcServer has no card for %s, sending the one kept here", serverCode);
+            serverMark(true);
+            serverUpload();
+        }
+        else if (status == 404)
+            log_warn("Card reader-printer: no card yet for %s, the game hands out a new one", serverCode);
+        else
+            log_warn("Card reader-printer: ArcServer did not answer (%d), playing with the card kept here", status);
+    }
+    for (;;)
+    {
+        SDL_WaitSemaphore(uploadWanted);
+        SDL_Delay(300); // the game writes the tracks in a row: sent once
+        while (SDL_TryWaitSemaphore(uploadWanted))
+            ;
+        serverUpload();
+    }
+    return 0;
+}
+
+static void serverInit(void)
+{
+    EmulatorConfig *config = getConfig();
+    if (config->arcServer[0] == '\0')
+        return;
+    const char *code = config->aimeAccessCode;
+    if (strlen(code) != 20 || strspn(code, "0123456789") != 20)
+    {
+        log_error("Card reader-printer: AIME_ACCESS_CODE must be the card's 20 digits (\"%s\"), cards stay in files", code);
+        return;
+    }
+    snprintf(serverCode, sizeof(serverCode), "%s", code);
+    snprintf(serverGame, sizeof(serverGame), "%s", gId == WANGAN_MIDNIGHT_MT3DX ? "wmmt3dxp" : "wmmt3");
+    writeDirMkdir("arcserver-cards");
+    snprintf(serverCard, sizeof(serverCard), "arcserver-cards/%s-%s.crd", serverGame, serverCode);
+    snprintf(serverPending, sizeof(serverPending), "arcserver-cards/%s-%s.not-sent", serverGame, serverCode);
+    uploadWanted = SDL_CreateSemaphore(0);
+    SDL_DetachThread(SDL_CreateThread(serverThread, "n2CardServer", NULL));
+    log_warn("Card reader-printer: the card of %s kept on ArcServer %s (%s)", serverCode, config->arcServer, serverCard);
+}
 
 // --- the card files
 
@@ -134,6 +274,11 @@ static bool cardLoad(const char *path)
 // A new card's file: CARDFILE_01, else the first of its name numbered that is free
 static void newCardPath(void)
 {
+    if (serverGame[0])
+    {
+        snprintf(cardPath, sizeof(cardPath), "%s", serverCard); // the access code's card, made again
+        return;
+    }
     const char *base = getConfig()->cardFile1;
     if (!fileExists(base))
     {
@@ -174,6 +319,11 @@ static void cardSave(void)
     fputs("\r\n", file);
     fclose(file);
     log_info("Card reader-printer: card saved in %s", cardPath);
+    if (serverGame[0] && strcmp(cardPath, serverCard) == 0)
+    {
+        serverMark(true);
+        SDL_SignalSemaphore(uploadWanted);
+    }
     if (fresh)
     {
         char message[96];
@@ -185,7 +335,7 @@ static void cardSave(void)
 // The card key: the card offered at the slot, or taken back from it
 static void keyPressed(void)
 {
-    const char *path = getConfig()->cardFile1;
+    const char *path = playerCard();
     char message[96];
     if (place == CARD_INSIDE)
         snprintf(message, sizeof(message), "A card is in the reader");
@@ -197,7 +347,8 @@ static void keyPressed(void)
     else if (!cardLoad(path))
     {
         snprintf(message, sizeof(message), "No card %.64s", fileName(path));
-        log_warn("Card reader-printer: no card in %s ([Cards] CARDFILE_01); the game gives a new one", path);
+        log_warn("Card reader-printer: no card in %s (%s); the game gives a new one", path,
+                 serverGame[0] ? "the access code's, none on ArcServer yet" : "[Cards] CARDFILE_01");
     }
     else
     {
@@ -471,6 +622,6 @@ void n2CardPrinterInstall(void)
         }
         detourFunction((size_t)function, replacements[i]);
     }
-    log_info("Card reader-printer emulated, its card in %s ([Cards] CARDFILE_01, CardInsert key)",
-             getConfig()->cardFile1);
+    serverInit();
+    log_info("Card reader-printer emulated, its card in %s (CardInsert key)", playerCard());
 }

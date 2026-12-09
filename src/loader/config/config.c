@@ -169,6 +169,8 @@ void setDefaultValues(EmulatorConfig *cfg)
     strcpy(cfg->cardFile1, "Card_01.crd");
     strcpy(cfg->cardFile2, "Card_02.crd");
     strcpy(cfg->idCardFolder, "");
+    strcpy(cfg->arcServer, "");
+    strcpy(cfg->aimeAccessCode, "");
     cfg->emulateJVS = 1;
     cfg->fullscreen = 0;
     cfg->aspectRatio = ASPECT_ORIGINAL;
@@ -243,6 +245,7 @@ void setDefaultValues(EmulatorConfig *cfg)
     cfg->settingsMenu = 1;
     strcpy(cfg->idIpSeat1, "");
     strcpy(cfg->idIpSeat2, "");
+    strcpy(cfg->idSeat, "");
     strcpy(cfg->nicName, "");
     strcpy(cfg->or2IP, "");
     strcpy(cfg->or2Netmask, "");
@@ -270,6 +273,8 @@ void setDefaultValues(EmulatorConfig *cfg)
     cfg->gsevoCrosshairAlwaysOn = 0;
     cfg->gsevoCrosshairAlwaysOff = 0;
     cfg->noCardReader = 1;
+    cfg->lanLink = 0;
+    cfg->lanLinkWait = 10000;
     strcpy(cfg->camera, "AUTO");
     strcpy(cfg->cameraPicture, "");
     cfg->stereo3d = 0;
@@ -512,6 +517,8 @@ void applyIniConfig(EmulatorConfig *config, const IniConfig *ini)
     getString(ini, "Cards", "CARDFILE_01", config->cardFile1, MAX_PATH_LENGTH);
     getString(ini, "Cards", "CARDFILE_02", config->cardFile2, MAX_PATH_LENGTH);
     getString(ini, "Cards", "ID_CARDFOLDER", config->idCardFolder, MAX_PATH_LENGTH);
+    getString(ini, "Cards", "ARCSERVER", config->arcServer, MAX_PATH_LENGTH);
+    getString(ini, "Cards", "AIME_ACCESS_CODE", config->aimeAccessCode, sizeof(config->aimeAccessCode));
 
     // [Paths]
     getString(ini, "Paths", "JVS_PATH", config->jvsPath, MAX_PATH_LENGTH);
@@ -602,6 +609,7 @@ void applyIniConfig(EmulatorConfig *config, const IniConfig *ini)
     config->settingsMenu = getInt(ini, "Launcher", "SETTINGS_MENU", config->settingsMenu);
     getString(ini, "Network", "ID_IP_SEAT_1", config->idIpSeat1, 16);
     getString(ini, "Network", "ID_IP_SEAT_2", config->idIpSeat2, 16);
+    getString(ini, "Network", "ID_SEAT", config->idSeat, 16);
     getString(ini, "Network", "NIC_NAME", config->nicName, 20);
     getString(ini, "Network", "OR2_IPADDRESS", config->or2IP, 16);
     getString(ini, "Network", "OR2_NETMASK", config->or2Netmask, 16);

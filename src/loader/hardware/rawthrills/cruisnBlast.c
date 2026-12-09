@@ -34,6 +34,11 @@
 #include "../../patching/flowControl.h"
 #include "../../redirections/filesystemShared.h"
 #include "../../redirections/writeDir.h"
+#include "../../redirections/lanLink.h"
+#include "../../config/config.h"
+#include <wincrypt.h>
+
+extern uint32_t gId;
 
 static char gameDir[1024];
 
@@ -295,6 +300,61 @@ int cruisnBlastLinked(void)
     return 0;
 }
 
+// [Game.cruisnblast] LINK = AUTO (redirections/lanLink.c): its Network adjustment on and its machine ID (0 to 7) the
+// link's number - 1, written as the game saves them (the three copies of pmuser/adj/save/net/<name>.<n>.txt: 0x14,
+// the SHA-1 of the text with its final zero, its length, the text). Its own link then finds the others, a cabinet
+// started later joining
+static void cruisnBlastAdjWrite(const char *name, int value)
+{
+    char text[256];
+    int length = snprintf(text, sizeof(text), "# RTDT Data Type AdjValStore\r\nname = %s\r\nversion = 0\r\ntime_set = 0\r\nval = %d\r\n",
+                          name, value) + 1;
+    unsigned char sha1[20] = {0};
+    DWORD size = sizeof(sha1);
+    HCRYPTPROV provider = 0;
+    HCRYPTHASH hash = 0;
+    int ok = CryptAcquireContextA(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT) &&
+             CryptCreateHash(provider, CALG_SHA1, 0, 0, &hash) && CryptHashData(hash, (const BYTE *)text, (DWORD)length, 0) &&
+             CryptGetHashParam(hash, HP_HASHVAL, sha1, &size, 0);
+    if (hash)
+        CryptDestroyHash(hash);
+    if (provider)
+        CryptReleaseContext(provider, 0);
+    if (!ok)
+    {
+        log_warn("Link: AUTO: no SHA-1 for Cruis'n Blast's %s", name);
+        return;
+    }
+    for (int i = 0; i < 3; i++)
+    {
+        char path[1100];
+        snprintf(path, sizeof(path), "%s\\pmuser\\adj\\save\\net\\%s.%d.txt", gameDir, name, i);
+        FILE *f = writeDirFopen(path, "wb");
+        if (!f)
+            continue;
+        uint32_t header = 0x14, n = (uint32_t)length;
+        fwrite(&header, 4, 1, f);
+        fwrite(sha1, 1, sizeof(sha1), f);
+        fwrite(&n, 4, 1, f);
+        fwrite(text, 1, (size_t)length, f);
+        fclose(f);
+    }
+}
+
+static void cruisnBlastLinkAuto(void)
+{
+    if (getConfig()->lanLink != 1 || gId != CRUISN_BLAST)
+        return;
+    if (!lanLinkStart(8))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the operator's menu decides");
+        return;
+    }
+    cruisnBlastAdjWrite("networked", 1);
+    cruisnBlastAdjWrite("machineID", lanLinkCabinet() - 1);
+    log_warn("Link: AUTO: Cruis'n Blast's Network on, machine ID %d (the menu's ID %d)", lanLinkCabinet() - 1, lanLinkCabinet());
+}
+
 // The game reads its processor's speed from /proc/cpuinfo's "cpu MHz" (and stops without it): this PC's, from the
 // registry, in a cpuinfo of one processor
 static void writeCpuinfo(void)
@@ -453,6 +513,7 @@ void cruisnBlastInstall(void)
     writeDirMkdir(folder);
     sharedSetPathRewrite(cbPath);
     writeCpuinfo();
+    cruisnBlastLinkAuto();
 
     loadDongleMemory();
     hook("hasp_login", haspLogin);

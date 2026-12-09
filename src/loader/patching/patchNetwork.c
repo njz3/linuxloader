@@ -10,6 +10,7 @@
 #include "../log/log.h"
 #include "../patching/flowControl.h"
 #include "../redirections/writeDir.h"
+#include "../redirections/lanLink.h"
 
 #ifdef __linux__
 #include <dlfcn.h>
@@ -243,6 +244,68 @@ void rtunedGetLinkIdandCabs()
     fclose(f);
 }
 
+// [Game.r-tuned] LINK = AUTO (redirections/lanLink.c): the SRAM's LINK ID (0xc011, 1 for the first cabinet) and
+// number of cabinets (0xc019, those started within the launch window) are the link's, its CRC (CRC-32 without the
+// final XOR of [0xc004, 0x1c000) at 0xc000) made again and the block copied to 0x1c000 as the game keeps it; the
+// cabinets' addresses (IP_CAB1 to 4) the ones found. 1 when it applies
+void rtunedRotateIps(char *ori[], char *dst[], int total, int pos);
+
+static uint32_t rtunedCrc(const uint8_t *data, size_t length)
+{
+    uint32_t crc = 0xFFFFFFFF;
+    for (size_t i = 0; i < length; i++)
+    {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+            crc = crc & 1 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+    }
+    return crc;
+}
+
+int rtunedLinkAuto(void)
+{
+    static char addresses[4][16];
+    if (getConfig()->lanLink != 1)
+        return 0;
+    if (!lanLinkStart(4))
+    {
+        log_warn("Link: LINK = AUTO not applied (no network): the test menu decides");
+        return 0;
+    }
+    int id = lanLinkCabinet(), total = lanLinkStartCount();
+    FILE *f = writeDirFopen(getConfig()->sramPath, "r+b");
+    static uint8_t sram[0x2c000];
+    if (!f || fread(sram, 1, sizeof(sram), f) != sizeof(sram))
+    {
+        if (f)
+            fclose(f);
+        log_warn("Link: AUTO: no SRAM yet (%s, the game makes it at its first start): cabinet %d of %d from the next start",
+                 getConfig()->sramPath, id, total);
+        return 0;
+    }
+    sram[0xc011] = (uint8_t)id;
+    sram[0xc019] = (uint8_t)total;
+    uint32_t crc = rtunedCrc(sram + 0xc004, 0x1c000 - 0xc004);
+    memcpy(sram + 0xc000, &crc, 4);
+    memcpy(sram + 0x1c000, sram + 0xc000, 0x10000);
+    fseek(f, 0, SEEK_SET);
+    fwrite(sram, 1, sizeof(sram), f);
+    fclose(f);
+    rtunedLinkId = (uint8_t)id;
+    rtunedCabs = (uint8_t)total;
+    for (int k = 1; k <= 4; k++)
+    {
+        struct in_addr a;
+        a.s_addr = lanLinkAddress(k);
+        snprintf(addresses[k - 1], sizeof(addresses[k - 1]), "%s", a.s_addr ? inet_ntoa(a) : "0.0.0.0");
+        rtunedIPs[k - 1] = addresses[k - 1];
+    }
+    rtunedRotateIps(rtunedIPs, rtunedSortedIPs, rtunedCabs, rtunedLinkId);
+    log_warn("Link: AUTO: R-Tuned's SRAM says LINK ID %d, %d cabinet(s): %s %s %s %s", id, total, rtunedIPs[0], rtunedIPs[1],
+             rtunedIPs[2], rtunedIPs[3]);
+    return 1;
+}
+
 void rtunedRotateIps(char *ori[], char *dst[], int total, int pos)
 {
     for (int i = 0; i < total; i++)
@@ -305,7 +368,7 @@ const char *nirinGetIPString(int index)
 
 int rtunedBind(int sockfd, const struct sockaddr *addr, socklen_t addrlen)
 {
-    if (rtunedCabs > 1 && rtunedLinkId >= 1 && rtunedLinkId <= rtunedCabs && getConfig()->enableNetworkPatches)
+    if (rtunedCabs > 1 && rtunedLinkId >= 1 && rtunedLinkId <= rtunedCabs && (getConfig()->enableNetworkPatches || lanLinkCabinet()))
     {
         int idx1 = 0;
         int idx2 = 0;
@@ -377,6 +440,14 @@ in_addr_t inet_addr(const char *cp)
 {
     in_addr_t (*_inet_addr)(const char *cp) = dlsym(RTLD_NEXT, "inet_addr");
 
+    // SEGA Race TV with LINK = AUTO: cabinet ID n's address, 192.168.49.<n + 1>, is the address of the link's cabinet n + 1
+    if (gId == SEGA_RACE_TV_SBPF && lanLinkCabinet())
+    {
+        int k = 0;
+        char end = 0;
+        if (sscanf(cp, "192.168.49.%d%c", &k, &end) == 1 && k >= 1 && k <= 4 && lanLinkAddress(k))
+            return lanLinkAddress(k);
+    }
     if (getConfig()->enableNetworkPatches)
     {
         if (gId == TOO_SPICY_SBMV)
