@@ -33,6 +33,8 @@ int initCardReader();
 size_t cardReaderWrite(int fd, const void *buf, size_t count);
 size_t cardReaderRead(int fd, void *buf, size_t count);
 void cardReaderSetFd(int serial, int fd, char *fName);
+// A real card on the PC's reader: its player's card file (nfc-cards/<game>-<access code>.crd) in the game's reader
+void cardReaderSelectPlayer(const char *code);
 void idPatchEject();
 void idWriteFileHeaderTram(void *param1);
 bool idCardFileExists(const char *folderPath, long expectedSize, bool twoDigits);

@@ -304,6 +304,8 @@ typedef struct
     char idCardFolder[MAX_PATH_LENGTH];
     char arcServer[MAX_PATH_LENGTH];  // [Cards] ARCSERVER: host[:port] keeping the Initial D 4/5 and Maximum Tune 3 cards
     char aimeAccessCode[32];           // [Cards] AIME_ACCESS_CODE: the 20 digits picking the player's card
+    int cardReader;                    // [Cards] CARD_READER: NfcReaderMode, EMULATED (0) or a real reader (nfcReader.h)
+    char cardReaderDevice[128];        // [Cards] CARD_READER_DEVICE: the reader's name part or its serial port
     int emulateJVS;
     int fullscreen;
     int aspectRatio; // ASPECT_*

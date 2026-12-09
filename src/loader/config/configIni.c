@@ -171,6 +171,14 @@ int createDefaultIni(const char *filePath)
     iniOut(&out, "# Set with AIME_ACCESS_CODE, the card is read from the server when the game starts and sent back each\n");
     iniOut(&out, "# time the game writes it (ID_CARDFOLDER is then the server card's own folder)\nARCSERVER = \"%s\"\n\n", defaults.arcServer);
     iniOut(&out, "# The player's Aime access code (20 digits): it picks the player's card on the server\nAIME_ACCESS_CODE = \"%s\"\n\n", defaults.aimeAccessCode);
+    iniOut(&out, "# A real NFC card reader of the PC (Initial D 4/5, Virtua Tennis 3, VF5, R-Tuned, Maximum Tune 3):\n");
+    iniOut(&out, "# EMULATED (the card key and the card files), PCSC (ACR122U, Sony RC-S300/RC-S380), PN532 or SEGA (a\n");
+    iniOut(&out, "# serial port), PICO (an AIC Pico). The card held to it picks that player's card by its access code\n");
+    iniOut(&out, "# (nfc-cards/, or ArcServer's with ARCSERVER) and inserts it; taken off the reader, it is taken out\n");
+    iniOut(&out, "CARD_READER = EMULATED\n\n");
+    iniOut(&out, "# PCSC: part of the reader's name, empty for the first one; PN532 and SEGA: the port (COM5, /dev/ttyUSB0,\n");
+    iniOut(&out, "# COM5:38400 for another speed); PICO: empty to find its AIME port by itself, or that port\n");
+    iniOut(&out, "CARD_READER_DEVICE = \"%s\"\n\n", defaults.cardReaderDevice);
 
     // [Paths]
     iniOut(&out, "[Paths]\n");

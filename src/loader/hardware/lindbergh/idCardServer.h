@@ -22,6 +22,10 @@ extern "C"
     // sharedFclose, after the file is closed
     void idCardServerClosed(FILE *file);
 
+    // A real card held to the reader (nfcReader.h): that access code's card becomes the game's (ArcServer's with
+    // ARCSERVER, else <ID_CARDFOLDER>/nfc-cards/<family>-<code>); blocking. false when no real reader is chosen
+    bool idCardSelectPlayer(const char *code);
+
     // One HTTP request to [Cards] ARCSERVER for another game's card (Maximum Tune 3's, n2CardPrinter.c): the status,
     // -1 when the server is not set or did not answer; the answer's body in out (*outLen bytes, at most outMax)
     int arcServerRequest(const char *method, const char *path, const uint8_t *body, int bodyLen, uint8_t *out,

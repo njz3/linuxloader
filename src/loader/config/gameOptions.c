@@ -121,6 +121,18 @@ static bool lanLinkGame(void)
            idSeatLinkGame();
 }
 
+// The games whose card a real NFC card reader can pick (realCard.c): Initial D 4 and 5, the HW210 ones, Maximum Tune 3
+static bool realCardGame(void)
+{
+    return initialD() || hw210CardReader() || maximumTune3();
+}
+
+static const char *const cardReaders[] = {"EMULATED", "PCSC", "PN532", "SEGA", "PICO", NULL};
+static const char *const cardReaderLabels[] = {N_("Emulated (the card key, the card files)"), N_("Real PC/SC reader"),
+                                               N_("Real PN532 reader (serial port)"),
+                                               N_("Real Sega Aime reader (serial port)"),
+                                               N_("Real AIC Pico reader (USB)"), NULL};
+
 bool gameHasCamera(void)
 {
     return crc() == DEAD_HEAT_US || crc() == MAXIMUM_HEAT_3D;
@@ -171,6 +183,12 @@ const GameOption gameOptionTable[] = {
      FIELD(id5ChineseLanguage), false, NULL, NULL, 0, 1, true, initialD5Chinese},
     {"EMULATE_HW210_CARDREADER", N_("Emulate the card reader"), N_("The HW210 IC card reader, its cards kept in files."),
      GAME_OPTION_SWITCH, FIELD(emulateHW210CardReader), false, NULL, NULL, 0, 1, true, hw210CardReader},
+    {"CARD_READER", N_("Card reader"),
+     N_("Emulated: the card key and the card files, as before. The others: a real card (Aime, Banapass, FeliCa) held to "
+        "a real reader of the PC picks that player's card (a file of its own per access code, or ArcServer's when "
+        "[Cards] ARCSERVER is set) and inserts it; taken off the reader, it is taken out. PC/SC: ACR122U, Sony "
+        "RC-S300/RC-S380; PN532 and Sega: their serial port in CARD_READER_DEVICE; AIC Pico: found by itself."),
+     GAME_OPTION_CHOICE, FIELD(cardReader), false, cardReaders, cardReaderLabels, 0, 4, true, realCardGame},
     {"LGJ_RENDER_WITH_MESA", N_("Render with the Mesa patches"), N_("The shaders patched as for Mesa's drivers."),
      GAME_OPTION_SWITCH, FIELD(lgjRenderWithMesa), false, NULL, NULL, 0, 1, true, letsGoJungle},
     {"PRIMEVAL_HUNT_SCREEN_MODE", N_("Screens"), N_("Where the touch screen goes beside the main one."), GAME_OPTION_CHOICE,

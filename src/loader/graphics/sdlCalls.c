@@ -28,6 +28,7 @@
 #include "../input/sdlInput.h"
 #include "../hardware/lindbergh/jvs.h"
 #include "../hardware/lindbergh/forceFeedback.h"
+#include "../hardware/lindbergh/realCard.h"
 #ifdef _WIN32
 #include <windows.h>
 #include "../gui/gui.h"
@@ -645,6 +646,7 @@ void pollEvents()
             updateGunShake();
         if (!agentActive()) // built from the controllers' axes, which would undo the agent's holds
             updateCombinedAxes();
+        realCardPoll(); // a real card held to the PC's reader: inserted as the card key does
         processChangedActions();
     }
 }

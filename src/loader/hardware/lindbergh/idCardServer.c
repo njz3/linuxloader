@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 
 #include "idCardServer.h"
+#include "nfcReader.h"
 #include "../../config/config.h"
 #include "../../log/log.h"
 
@@ -45,6 +46,12 @@ static char pendingPath[MAX_PATH_LENGTH];
 static FILE *openForWrite[ID_MAX_OPEN];
 static SDL_Mutex *openLock = NULL;
 static SDL_Semaphore *uploadWanted = NULL;
+
+// A real card reader (nfcReader.h): the card held to it picks the player (idCardSelectPlayer), in place of
+// AIME_ACCESS_CODE; selectLock keeps a switch of player and an upload apart
+static bool realReader = false;
+static SDL_Mutex *selectLock = NULL;
+static char baseFolder[MAX_PATH_LENGTH]; // ID_CARDFOLDER as set (or the game's folder): the players' folders go in it
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A small HTTP client: ArcServer answers plain HTTP on its title port, one request per connection.
@@ -250,7 +257,10 @@ static int uploadThread(void *unused)
         SDL_Delay(300);
         while (SDL_TryWaitSemaphore(uploadWanted))
             ;
-        upload();
+        SDL_LockMutex(selectLock);
+        if (code[0])
+            upload();
+        SDL_UnlockMutex(selectLock);
     }
     return 0;
 }
@@ -292,21 +302,20 @@ bool idCardServerActive(void)
     return active;
 }
 
-void idCardServerInit(void)
+static void currentDir(char *out, size_t size)
+{
+#ifdef _WIN32
+    if (!_getcwd(out, (int)size))
+#else
+    if (!getcwd(out, size))
+#endif
+        snprintf(out, size, ".");
+}
+
+// The server's host and port, its upload thread; with a real reader, no card until one is held to it
+static void serverStart(void)
 {
     EmulatorConfig *config = getConfig();
-    const char *fam = cardFamily();
-    if (!fam || !config->emulateIDCardReader || config->arcServer[0] == '\0')
-        return;
-
-    strncpy(code, config->aimeAccessCode, sizeof(code) - 1);
-    if (strlen(code) != 20 || strspn(code, "0123456789") != 20)
-    {
-        log_error("ID card server: AIME_ACCESS_CODE must be the card's 20 digits (\"%s\"), cards stay in files", code);
-        return;
-    }
-    strcpy(family, fam);
-
     strncpy(host, config->arcServer, sizeof(host) - 1);
     char *colon = strrchr(host, ':');
     if (colon)
@@ -314,20 +323,72 @@ void idCardServerInit(void)
         *colon = '\0';
         port = atoi(colon + 1);
     }
-
 #ifdef _WIN32
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
+    active = true;
+    openLock = SDL_CreateMutex();
+    uploadWanted = SDL_CreateSemaphore(0);
+    SDL_DetachThread(SDL_CreateThread(uploadThread, "idCardServer", NULL));
+}
+
+static void serverUseCode(const char *newCode);
+
+void idCardServerInit(void)
+{
+    EmulatorConfig *config = getConfig();
+    const char *fam = cardFamily();
+    if (!fam || !config->emulateIDCardReader)
+        return;
+
+    selectLock = SDL_CreateMutex();
+    if (nfcReaderMode() != NFC_READER_EMULATED)
+    {
+        // The card held to the reader picks the player: no card loaded by itself, none until then
+        realReader = true;
+        strcpy(family, fam);
+        config->idCardFileAutoload = 0;
+        if (config->idCardFolder[0])
+            snprintf(baseFolder, sizeof(baseFolder), "%s", config->idCardFolder);
+        else
+            currentDir(baseFolder, sizeof(baseFolder));
+        if (config->arcServer[0] != '\0')
+        {
+            serverStart();
+            log_warn("ID card server: %s cards on %s:%d, the player's picked by the card held to the reader", family,
+                     host, port);
+        }
+        else
+            log_warn("ID cards: the player's picked by the card held to the reader, kept in %s%cnfc-cards", baseFolder,
+                     ID_SEP);
+        return;
+    }
+    if (config->arcServer[0] == '\0')
+        return;
+
+    char wanted[32] = "";
+    strncpy(wanted, config->aimeAccessCode, sizeof(wanted) - 1);
+    if (strlen(wanted) != 20 || strspn(wanted, "0123456789") != 20)
+    {
+        log_error("ID card server: AIME_ACCESS_CODE must be the card's 20 digits (\"%s\"), cards stay in files", wanted);
+        return;
+    }
+    strcpy(family, fam);
+    serverStart();
+    serverUseCode(wanted);
+}
+
+// The server's card of one access code into its own folder (the game's card folder from now on): the card written
+// while the server could not be reached sent first, else the server's read
+static void serverUseCode(const char *newCode)
+{
+    EmulatorConfig *config = getConfig();
+    snprintf(code, sizeof(code), "%s", newCode);
 
     // The card's own folder, in the game's write folder: arcserver-cards/<family>-<access code>
     char cwd[MAX_PATH_LENGTH], folder[MAX_PATH_LENGTH];
-#ifdef _WIN32
-    if (!_getcwd(cwd, sizeof(cwd)))
-#else
-    if (!getcwd(cwd, sizeof(cwd)))
-#endif
-        strcpy(cwd, ".");
+    currentDir(cwd, sizeof(cwd));
     snprintf(folder, sizeof(folder), "%s%carcserver-cards", cwd, ID_SEP);
     makeDir(folder);
     snprintf(folder, sizeof(folder), "%s%carcserver-cards%c%s-%s", cwd, ID_SEP, ID_SEP, family, code);
@@ -335,11 +396,6 @@ void idCardServerInit(void)
     snprintf(cardPath, sizeof(cardPath), "%s%c%s", folder, ID_SEP, idTwoDigitsCardCount ? "InidCard00.crd" : "InidCrd000.crd");
     snprintf(pendingPath, sizeof(pendingPath), "%s%cnot-sent", folder, ID_SEP);
     strncpy(config->idCardFolder, folder, MAX_PATH_LENGTH - 1);
-    active = true;
-
-    openLock = SDL_CreateMutex();
-    uploadWanted = SDL_CreateSemaphore(0);
-    SDL_DetachThread(SDL_CreateThread(uploadThread, "idCardServer", NULL));
 
     log_warn("ID card server: %s card of %s on %s:%d, kept in %s", family, code, host, port, folder);
 
@@ -447,4 +503,34 @@ void idCardServerClosed(FILE *file)
         setPending(true);
         SDL_SignalSemaphore(uploadWanted);
     }
+}
+
+// A real card held to the reader (realCard.c, on a thread of its own: the server may take seconds): that access code's
+// card becomes the game's. With ArcServer, the last player's card not sent yet goes first, then the new player's is
+// read from the server; without, each player has a folder of their own, <ID_CARDFOLDER>/nfc-cards/<family>-<code>
+bool idCardSelectPlayer(const char *newCode)
+{
+    if (!realReader)
+        return false;
+    EmulatorConfig *config = getConfig();
+    if (active)
+    {
+        SDL_LockMutex(selectLock);
+        if (code[0] && strcmp(code, newCode) != 0 && fileSize(pendingPath) >= 0 && fileSize(cardPath) == idCardSize)
+        {
+            log_warn("ID card server: the last player's card (%s) not sent yet: sent before the next one", code);
+            upload();
+        }
+        serverUseCode(newCode);
+        SDL_UnlockMutex(selectLock);
+        return true;
+    }
+    char folder[MAX_PATH_LENGTH];
+    snprintf(folder, sizeof(folder), "%s%cnfc-cards", baseFolder, ID_SEP);
+    makeDir(folder);
+    snprintf(folder, sizeof(folder), "%s%cnfc-cards%c%s-%s", baseFolder, ID_SEP, ID_SEP, family, newCode);
+    makeDir(folder);
+    strncpy(config->idCardFolder, folder, MAX_PATH_LENGTH - 1);
+    log_warn("ID cards: the card of %s, kept in %s", newCode, folder);
+    return true;
 }

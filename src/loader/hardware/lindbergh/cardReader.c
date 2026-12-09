@@ -244,12 +244,38 @@ size_t cardReaderRead(int fd, void *buf, size_t count)
     return toSend;
 }
 
+static void cardFileCreate(const char *fName);
+
 void cardReaderSetFd(int serial, int fd, char *fName)
 {
     serialFD[serial].fd = fd;
     serialFD[serial].cardFilename = fName;
 
     if (access(fName, F_OK) != 0)
+        cardFileCreate(fName);
+}
+
+// A real card on the PC's reader (realCard.c): the player's own card file in place of CARDFILE_01 (VT3, VF5) or
+// CARDFILE_02 (R-Tuned, on the second port), nfc-cards/<game>-<access code>.crd, made blank the first time
+void cardReaderSelectPlayer(const char *code)
+{
+    static char playerFile[MAX_PATH_LENGTH];
+    if (!cardReaderInitialized)
+        return;
+    const char *game = gGrp == GROUP_VF5 ? "vf5" : gId == R_TUNED_SBQW ? "rtuned" : "vt3";
+    writeDirMkdir("nfc-cards");
+    snprintf(playerFile, sizeof(playerFile), "nfc-cards/%s-%s.crd", game, code);
+    FILE *existing = writeDirFopen(playerFile, "rb");
+    if (existing)
+        fclose(existing);
+    else
+        cardFileCreate(playerFile);
+    serialFD[gId == R_TUNED_SBQW ? 1 : 0].cardFilename = playerFile;
+    log_warn("Card reader: the card of %s (%s)", code, playerFile);
+}
+
+static void cardFileCreate(const char *fName)
+{
     {
         FILE *crdFile = writeDirFopen(fName, "wb+");
         if (getConfig()->crc32 == R_TUNED_SBQW)

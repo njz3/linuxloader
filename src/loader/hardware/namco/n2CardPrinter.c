@@ -45,6 +45,7 @@
 #include "../../patching/flowControl.h"
 #include "../../redirections/writeDir.h"
 #include "../lindbergh/idCardServer.h"
+#include "../lindbergh/nfcReader.h"
 
 #define STX 0x02
 #define ETX 0x03
@@ -93,10 +94,18 @@ static char serverCode[32];
 static char serverCard[MAX_PATH_LENGTH];    // arcserver-cards/<game>-<code>.crd, through the write folder
 static char serverPending[MAX_PATH_LENGTH]; // its "not-sent" mark
 static SDL_Semaphore *uploadWanted = NULL;
+static SDL_Mutex *serverLock = NULL; // a switch of player (a real card) and an upload kept apart
 
-// The card the key offers: the access code's, else CARDFILE_01
+// A real card reader (nfcReader.h): the card held to it picks the player's card, nfc-cards/<game>-<code>.crd, or the
+// access code's on ArcServer
+static bool realReader = false;
+static char realCard[MAX_PATH_LENGTH];
+
+// The card the key offers: the real card's player's, the access code's, else CARDFILE_01
 static const char *playerCard(void)
 {
+    if (realReader)
+        return realCard;
     return serverGame[0] ? serverCard : getConfig()->cardFile1;
 }
 
@@ -145,9 +154,8 @@ static bool serverUpload(void)
 }
 
 // The server's card read at the start (or the one kept here sent first), then each card written sent
-static int serverThread(void *unused)
+static void serverFetch(void)
 {
-    (void)unused;
     FILE *pending = writeDirFopen(serverPending, "rb");
     uint8_t card[4096];
     int kept = readWhole(serverCard, card, sizeof(card));
@@ -184,22 +192,54 @@ static int serverThread(void *unused)
         else
             log_warn("Card reader-printer: ArcServer did not answer (%d), playing with the card kept here", status);
     }
+}
+
+static int serverThread(void *unused)
+{
+    (void)unused;
+    SDL_LockMutex(serverLock);
+    if (serverCode[0]) // a real reader: none until a card is held to it (n2CardPrinterSelectPlayer)
+        serverFetch();
+    SDL_UnlockMutex(serverLock);
     for (;;)
     {
         SDL_WaitSemaphore(uploadWanted);
         SDL_Delay(300); // the game writes the tracks in a row: sent once
         while (SDL_TryWaitSemaphore(uploadWanted))
             ;
-        serverUpload();
+        SDL_LockMutex(serverLock);
+        if (serverCode[0])
+            serverUpload();
+        SDL_UnlockMutex(serverLock);
     }
     return 0;
+}
+
+static void serverPaths(const char *code)
+{
+    snprintf(serverCode, sizeof(serverCode), "%s", code);
+    snprintf(serverCard, sizeof(serverCard), "arcserver-cards/%s-%s.crd", serverGame, serverCode);
+    snprintf(serverPending, sizeof(serverPending), "arcserver-cards/%s-%s.not-sent", serverGame, serverCode);
 }
 
 static void serverInit(void)
 {
     EmulatorConfig *config = getConfig();
+    serverLock = SDL_CreateMutex();
+    realReader = nfcReaderMode() != NFC_READER_EMULATED;
+    if (realReader)
+        log_warn("Card reader-printer: the player's card picked by the card held to the real reader");
     if (config->arcServer[0] == '\0')
         return;
+    if (realReader)
+    {
+        snprintf(serverGame, sizeof(serverGame), "%s", gId == WANGAN_MIDNIGHT_MT3DX ? "wmmt3dxp" : "wmmt3");
+        writeDirMkdir("arcserver-cards");
+        uploadWanted = SDL_CreateSemaphore(0);
+        SDL_DetachThread(SDL_CreateThread(serverThread, "n2CardServer", NULL));
+        log_warn("Card reader-printer: the players' cards kept on ArcServer %s", config->arcServer);
+        return;
+    }
     const char *code = config->aimeAccessCode;
     if (strlen(code) != 20 || strspn(code, "0123456789") != 20)
     {
@@ -274,6 +314,11 @@ static bool cardLoad(const char *path)
 // A new card's file: CARDFILE_01, else the first of its name numbered that is free
 static void newCardPath(void)
 {
+    if (realReader)
+    {
+        snprintf(cardPath, sizeof(cardPath), "%s", realCard); // the real card's player's card
+        return;
+    }
     if (serverGame[0])
     {
         snprintf(cardPath, sizeof(cardPath), "%s", serverCard); // the access code's card, made again
@@ -321,7 +366,9 @@ static void cardSave(void)
     log_info("Card reader-printer: card saved in %s", cardPath);
     if (serverGame[0] && strcmp(cardPath, serverCard) == 0)
     {
+        SDL_LockMutex(serverLock);
         serverMark(true);
+        SDL_UnlockMutex(serverLock);
         SDL_SignalSemaphore(uploadWanted);
     }
     if (fresh)
@@ -599,6 +646,45 @@ static int serialReceive(void *serial, uint8_t *bytes, int length)
 void n2CardPrinterKey(void)
 {
     keyPressed();
+}
+
+// A real card held to the reader (realCard.c, on a thread of its own): that access code's card becomes the player's.
+// With ArcServer, the last player's card not sent yet goes first, then the new one is read from the server
+bool n2CardPrinterSelectPlayer(const char *code)
+{
+    if (!realReader || !serverLock)
+        return false;
+    const char *game = gId == WANGAN_MIDNIGHT_MT3DX ? "wmmt3dxp" : "wmmt3";
+    if (serverGame[0])
+    {
+        SDL_LockMutex(serverLock);
+        FILE *pending = serverCode[0] && strcmp(serverCode, code) != 0 ? writeDirFopen(serverPending, "rb") : NULL;
+        if (pending)
+        {
+            fclose(pending);
+            log_warn("Card reader-printer: the last player's card (%s) not sent yet: sent before the next one", serverCode);
+            serverUpload();
+        }
+        serverPaths(code);
+        serverFetch();
+        snprintf(realCard, sizeof(realCard), "%s", serverCard);
+        SDL_UnlockMutex(serverLock);
+    }
+    else
+    {
+        writeDirMkdir("nfc-cards");
+        snprintf(realCard, sizeof(realCard), "nfc-cards/%s-%s.crd", game, code);
+    }
+    log_warn("Card reader-printer: the card of %s (%s)", code, realCard);
+    return true;
+}
+
+// The real card on the reader (true) or taken off it: offered at the slot, or taken back while the game has not taken
+// it in (one inside stays until the game ejects it)
+void n2CardPrinterRealCard(bool onReader)
+{
+    if (onReader ? place == CARD_NONE : place == CARD_OFFERED)
+        keyPressed();
 }
 
 // clSerialN2's open, close, send and receive, found by their symbols (Maximum Tune 3 and 3DX+)
