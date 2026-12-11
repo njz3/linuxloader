@@ -111,10 +111,41 @@ static bool maximumHeat3d(void)
     return crc() == MAXIMUM_HEAT_3D;
 }
 
+// [Game.<short name>] LINK = AUTO (redirections/lanLink.c): the games whose cabinet number is taken from it
+// Initial D 4 Export Rev B to D and Initial D 5 Export 2.0: the versions whose seats' addresses the loader patches
+static bool idSeatLinkGame(void)
+{
+    return crc() == INITIALD_4_EXP_SBNK_REVB || crc() == INITIALD_4_EXP_SBNK_REVC || crc() == INITIALD_4_EXP_SBNK_REVD ||
+           crc() == INITIALD_5_EXP20_SBTS || crc() == INITIALD_5_EXP20_SBTS_REVA;
+}
+
+static bool lanLinkGame(void)
+{
+    return maximumTune3() || crc() == DEAD_HEAT_US || crc() == MAXIMUM_HEAT_3D || crc() == R_TUNED_SBQW ||
+           crc() == TOKYO_COP || crc() == GAELCO_TUNING_RACE || crc() == CRUISN_BLAST ||
+           crc() == HUMMER_EXTREME_SBST || crc() == SEGA_RACE_TV_SBPF || crc() == OUTRUN_2_SP_SDX_SBMB_REVA ||
+           idSeatLinkGame();
+}
+
+// The games whose card a real NFC card reader can pick (realCard.c): Initial D 4 and 5, the HW210 ones, Maximum Tune 3
+static bool realCardGame(void)
+{
+    return initialD() || hw210CardReader() || maximumTune3();
+}
+
+static const char *const cardReaders[] = {"EMULATED", "PCSC", "PN532", "SEGA", "PICO", NULL};
+static const char *const cardReaderLabels[] = {N_("Emulated (the card key, the card files)"), N_("Real PC/SC reader"),
+                                               N_("Real PN532 reader (serial port)"),
+                                               N_("Real Sega Aime reader (serial port)"),
+                                               N_("Real AIC Pico reader (USB)"), NULL};
+
 bool gameHasCamera(void)
 {
     return crc() == DEAD_HEAT_US || crc() == MAXIMUM_HEAT_3D;
 }
+
+static const char *const lanLinkModes[] = {"OFF", "AUTO", NULL};
+static const char *const lanLinkLabels[] = {"Off (the test menu decides)", "Automatic (the cabinets find each other)", NULL};
 
 static const char *const phModes[] = {"0", "1", "2", "3", "4", NULL};
 static const char *const phModeLabels[] = {N_("Default (no scaling)"), N_("No touch screen"), N_("Side by side"),
@@ -128,6 +159,15 @@ const GameOption gameOptionTable[] = {
         "decides; with CARD R/W ON the card reader-printer is emulated, its card in [Cards] CARDFILE_01 (the card key "
         "inserts it), and the start waits for the link check (about 5 minutes)."),
      GAME_OPTION_SWITCH, FIELD(noCardReader), false, NULL, NULL, 0, 1, true, maximumTune3},
+    {"LINK", "Link between cabinets",
+     "AUTO: the cabinets that start the game find each other on the network (UDP 50766), the first started is cabinet "
+     "1; each one's link settings (PCB ID, number of cabinets) are taken from it, whatever the test menu says. OFF: "
+     "the test menu decides.",
+     GAME_OPTION_CHOICE, FIELD(lanLink), false, lanLinkModes, lanLinkLabels, 0, 1, true, lanLinkGame},
+    {"LINK_WAIT", "Link: launch window (ms)",
+     "LINK = AUTO: the cabinets started within this time of the first one play together; one started later joins "
+     "only the games that take a cabinet arriving late (Maximum Tune 3, Dead Heat).",
+     GAME_OPTION_RANGE, FIELD(lanLinkWait), false, NULL, NULL, 500, 30000, true, lanLinkGame},
     {"STEREO_3D", N_("Stereoscopic 3D"),
      N_("For the cabinet's 3D monitor: each eye's picture on every other line. Unticked, the game is drawn in 2D, as "
         "on an ordinary screen."),
@@ -154,6 +194,12 @@ const GameOption gameOptionTable[] = {
      FIELD(id5ChineseLanguage), false, NULL, NULL, 0, 1, true, initialD5Chinese},
     {"EMULATE_HW210_CARDREADER", N_("Emulate the card reader"), N_("The HW210 IC card reader, its cards kept in files."),
      GAME_OPTION_SWITCH, FIELD(emulateHW210CardReader), false, NULL, NULL, 0, 1, true, hw210CardReader},
+    {"CARD_READER", N_("Card reader"),
+     N_("Emulated: the card key and the card files, as before. The others: a real card (Aime, Banapass, FeliCa) held to "
+        "a real reader of the PC picks that player's card (a file of its own per access code, or ArcServer's when "
+        "[Cards] ARCSERVER is set) and inserts it; taken off the reader, it is taken out. PC/SC: ACR122U, Sony "
+        "RC-S300/RC-S380; PN532 and Sega: their serial port in CARD_READER_DEVICE; AIC Pico: found by itself."),
+     GAME_OPTION_CHOICE, FIELD(cardReader), false, cardReaders, cardReaderLabels, 0, 4, true, realCardGame},
     {"LGJ_RENDER_WITH_MESA", N_("Render with the Mesa patches"), N_("The shaders patched as for Mesa's drivers."),
      GAME_OPTION_SWITCH, FIELD(lgjRenderWithMesa), false, NULL, NULL, 0, 1, true, letsGoJungle},
     {"PRIMEVAL_HUNT_SCREEN_MODE", N_("Screens"), N_("Where the touch screen goes beside the main one."), GAME_OPTION_CHOICE,

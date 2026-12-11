@@ -1,6 +1,7 @@
 #include "config/config.h"
 
 #include "hardware/lindbergh/cardReader.h"
+#include "hardware/lindbergh/idCardServer.h"
 #include "hardware/lindbergh/baseBoard.h"
 #include "hardware/lindbergh/driveBoard.h"
 #include "hardware/lindbergh/eeprom.h"
@@ -131,6 +132,8 @@ void initMain(char *configPath, char *controlsPath)
     if (initPatch() != 0)
         exit(1);
     log_info("Patches initialized");
+
+    idCardServerInit(); // Initial D 4/5 cards on ArcServer, once idCardSize is known
 
     if (initResolutionPatches() != 0)
         exit(1);

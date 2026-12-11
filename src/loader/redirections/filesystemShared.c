@@ -16,12 +16,14 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include "../config/config.h"
+#include "lanLink.h"
 #include "../mainShared.h"
 #include "../hardware/lindbergh/baseBoard.h"
 #include "../hardware/lindbergh/pciData.h"
 #include "../hardware/lindbergh/securityBoard.h"
 #include "../hardware/lindbergh/eeprom.h"
 #include "../hardware/lindbergh/cardReader.h"
+#include "../hardware/lindbergh/idCardServer.h"
 #include "../hardware/lindbergh/motionBoard.h"
 #include "../hardware/lindbergh/touchScreen.h"
 #include "../hardware/lindbergh/driveBoard.h"
@@ -101,6 +103,15 @@ static void findLinuxRoot(void)
             snprintf(probe, sizeof(probe), "%s\\%s", dir, subdirs[i]);
             DWORD attributes = GetFileAttributesA(probe);
             image = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+        }
+        // An image copied with its home only (Tokyo Cop's: home\joc2001\joc2001\salidas, home\save0 and save1): the
+        // folder whose home holds the game's
+        if (!image)
+        {
+            char home[MAX_PATH], game[MAX_PATH];
+            snprintf(home, sizeof(home), "%s\\home\\", dir);
+            image = (writeDirGameFolder(game, sizeof(game)) || _getcwd(game, sizeof(game))) &&
+                    _strnicmp(game, home, strlen(home)) == 0;
         }
         if (image)
         {
@@ -683,7 +694,9 @@ FILE *sharedFopen(const char *restrict pathname, const char *restrict mode)
                 }
 
                 snprintf(newPathname, newPathnameLen, fmt, getConfig()->idCardFolder, PATH_SEPARATOR, pathname);
-                return fopen(newPathname, mode);
+                FILE *card = fopen(newPathname, mode);
+                idCardServerOpened(card, newPathname, mode); // sent to ArcServer once closed
+                return card;
             }
         }
     }
@@ -861,7 +874,9 @@ int sharedFclose(FILE *stream)
             return r;
         }
     }
-    return _fclose(stream);
+    int r = _fclose(stream);
+    idCardServerClosed(stream);
+    return r;
 }
 
 #ifdef _WIN32
@@ -1472,6 +1487,8 @@ static void namcoLinkAddress(char *address, size_t size)
         name = "Dead Heat Riders", total = (low - 1) / 10;
     else
         return;
+    if (lanLinkCabinet()) // LINK = AUTO: on the link even alone for now, the others joining when they start
+        total = 2;
     if (sharedLocalLinkAddress() || total < 2 || !sharedLanAddress(&lan, &mask) || ((ntohl(lan) ^ game) & 0xFFFFFF00) == 0)
         return;
     game = (ntohl(lan) & 0xFFFFFF00) | (game & 0xFF);
@@ -1520,6 +1537,12 @@ static bool isLocalAddress(const char *address)
 const char *sharedSrtvAddress(void)
 {
     static char address[16] = "";
+    if (!address[0] && lanLinkCabinet()) // LINK = AUTO: this cabinet's address on the link
+    {
+        struct in_addr a;
+        a.s_addr = lanLinkAddress(lanLinkCabinet());
+        snprintf(address, sizeof(address), "%s", inet_ntoa(a));
+    }
     if (!address[0])
     {
         snprintf(address, sizeof(address), "%s", getConfig()->srtvIP[0] ? getConfig()->srtvIP : "127.0.0.1");
@@ -1560,6 +1583,15 @@ static const char *linkAddress(void)
     {
         snprintf(address, sizeof(address), "%s", config->localLinkIP);
         log_warn("Link on one PC: this copy's address is %s (LOCAL_LINK_ADDRESS)", address);
+        return address;
+    }
+    // LINK = AUTO (lanLink.c) for OutRun 2, Hummer, Initial D 4 Export and 5: this cabinet's address on the link
+    if (lanLinkCabinet() && (gGrp == GROUP_OUTRUN || gGrp == GROUP_HUMMER || gGrp == GROUP_ID4_EXP || gGrp == GROUP_ID5))
+    {
+        struct in_addr a;
+        a.s_addr = lanLinkAddress(lanLinkCabinet());
+        snprintf(address, sizeof(address), "%s", inet_ntoa(a));
+        log_warn("Link: this cabinet's address is %s (LINK = AUTO)", address);
         return address;
     }
     if (!config->enableNetworkPatches)
@@ -1626,7 +1658,7 @@ static const char *eth0Address(void)
     // The link on one PC: this copy's address, before the one a Namco game sets (its peers are in that /24)
     if (localLinkConfigured() && linkAddress())
         return linkAddress();
-    if (getConfig()->crc32 == SEGA_RACE_TV_SBPF && strcmp(getConfig()->srtvIP, "") != 0)
+    if (getConfig()->crc32 == SEGA_RACE_TV_SBPF && (strcmp(getConfig()->srtvIP, "") != 0 || lanLinkCabinet()))
         return sharedSrtvAddress();
     cruisnBlastLanAddress();
     if (eth0Set[0])
@@ -1652,6 +1684,8 @@ static bool maximumTuneLinked(void)
 {
     if ((gId != WANGAN_MIDNIGHT_MT3 && gId != WANGAN_MIDNIGHT_MT3DX) || eth0Set[0] || sharedLocalLinkAddress())
         return false;
+    if (lanLinkCabinet()) // [Game.mt3] LINK = AUTO: on the link (lanLink.c), the others joining when they start
+        return true;
     FILE *file =
         writeDirFopen(gId == WANGAN_MIDNIGHT_MT3DX ? "tmp\\data\\etc\\testmode.lua" : "tmp\\data\\testmode.lua", "r");
     if (!file)
@@ -1937,6 +1971,7 @@ static int serialPortSelect(int nfds, fd_set *readfds, fd_set *writefds, fd_set 
         Sleep(1);
     }
 }
+
 #endif
 
 #ifdef WIN32
@@ -2101,6 +2136,7 @@ int sharedSelect(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
 
 #ifdef __linux__
     return _select(nfds, readfds, writefds, exceptfds, timeout);
+#else
 #endif
     return 0;
 }

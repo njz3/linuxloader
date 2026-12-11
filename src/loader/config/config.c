@@ -169,6 +169,10 @@ void setDefaultValues(EmulatorConfig *cfg)
     strcpy(cfg->cardFile1, "Card_01.crd");
     strcpy(cfg->cardFile2, "Card_02.crd");
     strcpy(cfg->idCardFolder, "");
+    strcpy(cfg->arcServer, "");
+    strcpy(cfg->aimeAccessCode, "");
+    cfg->cardReader = 0; // EMULATED: the card key and the card files, as before
+    strcpy(cfg->cardReaderDevice, "");
     cfg->emulateJVS = 1;
     cfg->fullscreen = 0;
     cfg->aspectRatio = ASPECT_ORIGINAL;
@@ -244,6 +248,7 @@ void setDefaultValues(EmulatorConfig *cfg)
     cfg->settingsMenu = 1;
     strcpy(cfg->idIpSeat1, "");
     strcpy(cfg->idIpSeat2, "");
+    strcpy(cfg->idSeat, "");
     strcpy(cfg->nicName, "");
     strcpy(cfg->or2IP, "");
     strcpy(cfg->or2Netmask, "");
@@ -271,6 +276,8 @@ void setDefaultValues(EmulatorConfig *cfg)
     cfg->gsevoCrosshairAlwaysOn = 0;
     cfg->gsevoCrosshairAlwaysOff = 0;
     cfg->noCardReader = 1;
+    cfg->lanLink = 0;
+    cfg->lanLinkWait = 10000;
     strcpy(cfg->camera, "AUTO");
     strcpy(cfg->cameraPicture, "");
     cfg->stereo3d = 0;
@@ -298,6 +305,8 @@ static const char *getValue(const IniConfig *ini, const char *sectionName, const
     }
     return NULL;
 }
+
+static bool sameText(const char *a, const char *b);
 
 static char *cleanValue(const char *rawValue, char *buffer, size_t bufferSize)
 {
@@ -513,6 +522,28 @@ void applyIniConfig(EmulatorConfig *config, const IniConfig *ini)
     getString(ini, "Cards", "CARDFILE_01", config->cardFile1, MAX_PATH_LENGTH);
     getString(ini, "Cards", "CARDFILE_02", config->cardFile2, MAX_PATH_LENGTH);
     getString(ini, "Cards", "ID_CARDFOLDER", config->idCardFolder, MAX_PATH_LENGTH);
+    getString(ini, "Cards", "ARCSERVER", config->arcServer, MAX_PATH_LENGTH);
+    getString(ini, "Cards", "AIME_ACCESS_CODE", config->aimeAccessCode, sizeof(config->aimeAccessCode));
+    // A real NFC card reader (nfcReader.h): EMULATED, PCSC, PN532, SEGA or PICO; also the game's [Game.<short name>]
+    {
+        char reader[32] = "";
+        getString(ini, "Cards", "CARD_READER", reader, sizeof(reader));
+        if (reader[0])
+        {
+            static const char *const readers[] = {"EMULATED", "PCSC", "PN532", "SEGA", "PICO"};
+            int found = -1;
+            for (int i = 0; i < 5; i++)
+                if (sameText(reader, readers[i]))
+                    found = i;
+            if (sameText(reader, "AIC_PICO"))
+                found = 4;
+            if (found >= 0)
+                config->cardReader = found;
+            else
+                log_warn("[Cards] CARD_READER = %s: EMULATED, PCSC, PN532, SEGA or PICO", reader);
+        }
+    }
+    getString(ini, "Cards", "CARD_READER_DEVICE", config->cardReaderDevice, sizeof(config->cardReaderDevice));
 
     // [Paths]
     getString(ini, "Paths", "JVS_PATH", config->jvsPath, MAX_PATH_LENGTH);
@@ -603,6 +634,7 @@ void applyIniConfig(EmulatorConfig *config, const IniConfig *ini)
     config->settingsMenu = getInt(ini, "Launcher", "SETTINGS_MENU", config->settingsMenu);
     getString(ini, "Network", "ID_IP_SEAT_1", config->idIpSeat1, 16);
     getString(ini, "Network", "ID_IP_SEAT_2", config->idIpSeat2, 16);
+    getString(ini, "Network", "ID_SEAT", config->idSeat, 16);
     getString(ini, "Network", "NIC_NAME", config->nicName, 20);
     getString(ini, "Network", "OR2_IPADDRESS", config->or2IP, 16);
     getString(ini, "Network", "OR2_NETMASK", config->or2Netmask, 16);
@@ -772,6 +804,15 @@ static void applyGameOptions(const IniConfig *ini)
         raw = getValue(ini, section, "CAMERA_PICTURE");
         if (raw)
             cleanValue(raw, cfg->cameraPicture, sizeof(cfg->cameraPicture));
+    }
+    // The real card reader's device, a text: not on the Tab window's page (CARD_READER is)
+    if (section[0])
+    {
+        const char *raw = getValue(ini, section, "CARD_READER_DEVICE");
+        char clean[256];
+        const char *value = raw ? cleanValue(raw, clean, sizeof(clean)) : NULL;
+        if (value)
+            snprintf(getConfig()->cardReaderDevice, sizeof(getConfig()->cardReaderDevice), "%s", value);
     }
     gameOptionsRemember();
 }

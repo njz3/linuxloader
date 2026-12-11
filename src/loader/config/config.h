@@ -302,6 +302,10 @@ typedef struct
     char cardFile1[MAX_PATH_LENGTH];
     char cardFile2[MAX_PATH_LENGTH];
     char idCardFolder[MAX_PATH_LENGTH];
+    char arcServer[MAX_PATH_LENGTH];  // [Cards] ARCSERVER: host[:port] keeping the Initial D 4/5 and Maximum Tune 3 cards
+    char aimeAccessCode[32];           // [Cards] AIME_ACCESS_CODE: the 20 digits picking the player's card
+    int cardReader;                    // [Cards] CARD_READER: NfcReaderMode, EMULATED (0) or a real reader (nfcReader.h)
+    char cardReaderDevice[128];        // [Cards] CARD_READER_DEVICE: the reader's name part or its serial port
     int emulateJVS;
     int fullscreen;
     int aspectRatio; // ASPECT_*
@@ -391,6 +395,7 @@ typedef struct
     int settingsMenu;               // [Launcher] SETTINGS_MENU: Tab opens the settings over a running game
     char idIpSeat1[16];
     char idIpSeat2[16];
+    char idSeat[16]; // Initial D 4 / 5: the seat (S, 1, 2), empty: the test menu's
     char nicName[20];
     char or2IP[16];
     char or2Netmask[16];
@@ -416,6 +421,8 @@ typedef struct
     int gsevoCrosshairAlwaysOn;
     int gsevoCrosshairAlwaysOff;
     int noCardReader; // Maximum Tune 3: played as with CARD R/W OFF (its card reader-printer is not emulated)
+    int lanLink;      // Maximum Tune 3: [Game.mt3] LINK, 0 OFF (its test menu decides), 1 AUTO (lanLink.cpp)
+    int lanLinkWait;  // LINK = AUTO: the launch window, from the first cabinet started, in ms
     // Dead Heat and Maximum Heat 3D's camera, [Game.<short name>] CAMERA: AUTO (the PC's first camera, else the still
     // picture), PICTURE (always the still picture), OFF (no camera, as before), or a camera's name; CAMERA_PICTURE: the
     // still picture, a JPG or PNG (none: black)

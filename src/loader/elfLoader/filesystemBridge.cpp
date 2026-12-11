@@ -74,6 +74,7 @@ static int bridgeFtruncate(int fd, int32_t length)
     return _chsize(fd, length);
 }
 
+
 namespace FileSystemBridge
 {
 
@@ -416,6 +417,30 @@ extern "C"
         if(strcmp(winPath, "\\tmp\\") == 0)
         {
             strcpy(winPath, ".\\tmp\\");
+        }
+
+        // Initial D 4/5 list their card files (findCardFiles) in ".": ID_CARDFOLDER's, as the Linux opendir does
+        int grp = getConfig()->gameGroup;
+        if (strcmp(winPath, ".") == 0 && getConfig()->idCardFolder[0] != '\0' &&
+            (grp == GROUP_ID5 || grp == GROUP_ID4_EXP || grp == GROUP_ID4_JAP))
+        {
+            strncpy(winPath, getConfig()->idCardFolder, MAX_PATH - 1);
+            winPath[MAX_PATH - 1] = '\0';
+            size_t n = strlen(winPath);
+            if (n > 0 && (winPath[n - 1] == '\\' || winPath[n - 1] == '/'))
+                winPath[n - 1] = '\0';
+            DIR_Impl *dir = new DIR_Impl();
+            dir->path = name;
+            dir->searchPath = std::string(winPath) + "\\*";
+            dir->hFind = FindFirstFileA(dir->searchPath.c_str(), &dir->findData);
+            if (dir->hFind == INVALID_HANDLE_VALUE)
+            {
+                delete dir;
+                return NULL;
+            }
+            dir->first_read = true;
+            dir->finished = false;
+            return (void *)dir;
         }
 
         // The write folder's side of the folder first, then the game folder's

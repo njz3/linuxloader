@@ -167,6 +167,18 @@ int createDefaultIni(const char *filePath)
     iniOut(&out, "# CardInsert key offers it to the card reader-printer)\nCARDFILE_01 = \"%s\"\n\n", defaults.cardFile1);
     iniOut(&out, "# Card File for reader 2 in VT3 or R-Tuned\nCARDFILE_02 = \"%s\"\n\n", defaults.cardFile2);
     iniOut(&out, "# Folder for ID Card files\nID_CARDFOLDER = \"%s\"\n\n", defaults.idCardFolder);
+    iniOut(&out, "# Initial D 4 and 5: the ArcServer keeping the cards (host:port, its title port, e.g. 192.168.10.3:8188).\n");
+    iniOut(&out, "# Set with AIME_ACCESS_CODE, the card is read from the server when the game starts and sent back each\n");
+    iniOut(&out, "# time the game writes it (ID_CARDFOLDER is then the server card's own folder)\nARCSERVER = \"%s\"\n\n", defaults.arcServer);
+    iniOut(&out, "# The player's Aime access code (20 digits): it picks the player's card on the server\nAIME_ACCESS_CODE = \"%s\"\n\n", defaults.aimeAccessCode);
+    iniOut(&out, "# A real NFC card reader of the PC (Initial D 4/5, Virtua Tennis 3, VF5, R-Tuned, Maximum Tune 3):\n");
+    iniOut(&out, "# EMULATED (the card key and the card files), PCSC (ACR122U, Sony RC-S300/RC-S380), PN532 or SEGA (a\n");
+    iniOut(&out, "# serial port), PICO (an AIC Pico). The card held to it picks that player's card by its access code\n");
+    iniOut(&out, "# (nfc-cards/, or ArcServer's with ARCSERVER) and inserts it; taken off the reader, it is taken out\n");
+    iniOut(&out, "CARD_READER = EMULATED\n\n");
+    iniOut(&out, "# PCSC: part of the reader's name, empty for the first one; PN532 and SEGA: the port (COM5, /dev/ttyUSB0,\n");
+    iniOut(&out, "# COM5:38400 for another speed); PICO: empty to find its AIME port by itself, or that port\n");
+    iniOut(&out, "CARD_READER_DEVICE = \"%s\"\n\n", defaults.cardReaderDevice);
 
     // [Paths]
     iniOut(&out, "[Paths]\n");
@@ -311,6 +323,8 @@ int createDefaultIni(const char *filePath)
     iniOut(&out, "# ASSIGNMENTS, SEAT NUMBER), the same on both cabinets\nID_IP_SEAT_1 = \"192.168.1.2\"\n\n");
     iniOut(&out, "# Initial D 4 Export and Initial D 5 link: the address of the cabinet set to seat 2, the same on both cabinets\n");
     iniOut(&out, "ID_IP_SEAT_2 = \"192.168.1.3\"\n\n");
+    iniOut(&out, "# Initial D 4 and Initial D 5: the cabinet's seat, in place of the test menu's (GAME ASSIGNMENTS, SEAT NUMBER):\n");
+    iniOut(&out, "# S alone (STANDALONE, SINGLE), 1 or 2. Empty: the test menu's\nID_SEAT = \"%s\"\n\n", defaults.idSeat);
     iniOut(&out, "# OutRun 2 link: this cabinet's address (one of this PC's); the cabinets' addresses follow each other in the\n");
     iniOut(&out, "# order of their LINK ID (test menu, GAME ASSIGNMENTS: LINK ID, TOTAL MACHINE)\n");
     iniOut(&out, "OR2_IPADDRESS = \"192.168.1.2\"\n\n");

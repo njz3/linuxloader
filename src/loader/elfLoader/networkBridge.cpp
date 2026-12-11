@@ -10,6 +10,9 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifndef AF_UNIX
+#define AF_UNIX 1
+#endif
 #include <mutex>
 #include <cerrno>
 #include <cstdint>
@@ -130,6 +133,77 @@ struct LinuxAddrinfo
 #define LINUX_AF_INET6 10
 #define LINUX_AI_NUMERICSERV 0x400
 
+// Initial D 4 and 5 keep Sega's hostnames in initialD.ini. Those, and the public addresses behind
+// them, are the ArcServer: [Cards] ARCSERVER's host when it is set, else this PC. The store LAN
+// (192.168.0.0/16) and the loader's own 10.x address stay.
+static char idServerHost[256];
+static uint32_t idServerIp = 0; // network order, 0 until resolved
+
+static void idResolveServer()
+{
+    static bool done = false;
+    if (done)
+        return;
+    done = true;
+    strcpy(idServerHost, "127.0.0.1");
+    idServerIp = htonl(INADDR_LOOPBACK);
+    EmulatorConfig *cfg = getConfig();
+    if (!cfg || cfg->arcServer[0] == '\0')
+        return;
+    char host[256];
+    strncpy(host, cfg->arcServer, sizeof(host) - 1);
+    host[sizeof(host) - 1] = '\0';
+    char *colon = strrchr(host, ':');
+    if (colon)
+        *colon = '\0';
+    addrinfo hints = {}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    if (getaddrinfo(host, nullptr, &hints, &res) == 0 && res)
+    {
+        idServerIp = ((sockaddr_in *)res->ai_addr)->sin_addr.s_addr;
+        in_addr a;
+        a.s_addr = idServerIp;
+        strncpy(idServerHost, inet_ntoa(a), sizeof(idServerHost) - 1);
+        freeaddrinfo(res);
+        log_info("Initial D: Sega's servers are ArcServer at %s", idServerHost);
+    }
+    else
+        log_warn("Initial D: ARCSERVER host %s not found, Sega's servers are this PC", host);
+}
+
+static bool idArcadeRedirect()
+{
+    EmulatorConfig *cfg = getConfig();
+    if (!cfg)
+        return false;
+    switch (cfg->gameGroup)
+    {
+    case GROUP_ID4_EXP:
+    case GROUP_ID4_JAP:
+    case GROUP_ID5:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static const char *idServerName(const char *name)
+{
+    if (!name || !idArcadeRedirect())
+        return name;
+    if (strstr(name, "naominet.jp") || strstr(name, "sega-initiald.net") || strstr(name, "sega.co.jp"))
+    {
+        idResolveServer();
+        return idServerHost;
+    }
+    // The shop's router: Initial D 5's ALL.Net thread (cALLNetWrapper::thread_startup) resolves tenporouter.loc
+    // first and waits, silently, until it is a 10.x address; only then does it look for naominet.jp and send its
+    // PowerOn. On a cabinet the shop's DNS answers it; here a fixed 10.x address does, as a hosts line would
+    if (strcmp(name, "tenporouter.loc") == 0 || strcmp(name, "bbrouter.loc") == 0)
+        return "10.69.69.254";
+    return name;
+}
+
 static int bridgeGetaddrinfo(const char *node, const char *service, const LinuxAddrinfo *hints, LinuxAddrinfo **result)
 {
     addrinfo winHints = {}, *winResult = nullptr;
@@ -140,7 +214,7 @@ static int bridgeGetaddrinfo(const char *node, const char *service, const LinuxA
         winHints.ai_socktype = hints->socktype;
         winHints.ai_protocol = hints->protocol;
     }
-    int status = getaddrinfo(node, service, hints ? &winHints : nullptr, &winResult);
+    int status = getaddrinfo(idServerName(node), service, hints ? &winHints : nullptr, &winResult);
     if (status != 0)
     {
         *result = nullptr;
@@ -180,6 +254,7 @@ static void bridgeFreeaddrinfo(LinuxAddrinfo *list)
 }
 
 extern "C" int bridgeShutdown(SOCKET s, int how);
+static struct hostent *bridgeGethostbyname(const char *name);
 
 namespace NetworkBridge
 {
@@ -216,7 +291,7 @@ namespace NetworkBridge
         MAP("gethostbyname_r", bridgeGethostbyname_r);
         MAP("gethostbyaddr_r", bridgeGethostbyaddr_r);
         MAP("gethostbyaddr", bridgeGethostbyaddr_r);
-        MAP("gethostbyname", bridgeGethostbyname_r);
+        MAP("gethostbyname", bridgeGethostbyname);
         MAP("gethostname", bridgeGethostname);
         MAP("getservbyname", bridgeGethostbyname_r);
     }
@@ -425,6 +500,44 @@ static const struct sockaddr *toThisPc(const void *address, struct sockaddr_in *
         return (const struct sockaddr *)address;
     *copy = *in;
     copy->sin_addr.s_addr = pc;
+    return (const struct sockaddr *)copy;
+}
+
+// Initial D 4 and 5 (ARCSERVER): Sega's servers, and the server box's search, sent to ArcServer
+static bool idKeepLocal(uint32_t hostOrder)
+{
+    if (hostOrder == 0)
+        return true;
+    unsigned top = hostOrder >> 24;
+    if (top == 127 || top == 10)
+        return true;
+    if ((hostOrder & 0xffff0000) == 0xc0a80000 || (hostOrder & 0xffff0000) == 0xa9fe0000)
+        return true;
+    if ((hostOrder >> 28) == 0xe)
+        return true;
+    return false;
+}
+
+static const struct sockaddr *toServer(const void *address, struct sockaddr_in *copy)
+{
+    const struct sockaddr *via = toThisPc(address, copy);
+    if (!idArcadeRedirect())
+        return via;
+    const struct sockaddr_in *in = (const struct sockaddr_in *)via;
+    // The shop's server box is looked for by a broadcast to STORE_NETMONITOR_PORT + 1 (13346): ArcServer answers
+    // as the box (Id45ServerBox), so that one goes to it even when sent to the store LAN
+    bool serverBox = in && in->sin_family == AF_INET && ntohs(in->sin_port) == 13346;
+    if (!in || in->sin_family != AF_INET || (!serverBox && idKeepLocal(ntohl(in->sin_addr.s_addr))))
+        return via;
+    uint16_t port = ntohs(in->sin_port);
+    idResolveServer();
+    char from[32];
+    strncpy(from, inet_ntoa(in->sin_addr), sizeof(from) - 1);
+    from[sizeof(from) - 1] = '\0';
+    log_info(">>> id4/id5 %s:%u -> %s:%u", from, port, idServerHost, port);
+    if (via != (const struct sockaddr *)copy)
+        *copy = *in;
+    copy->sin_addr.s_addr = idServerIp;
     return (const struct sockaddr *)copy;
 }
 
@@ -656,9 +769,17 @@ extern "C" int bridgeConnect(SOCKET fd, const struct sockaddr *name, int namelen
     SOCKET s = gameSocket(fd);
     char text[32];
     log_info(">>> connect called: socket=%lld to %s", (long long)fd, addressText(name, text, sizeof(text)));
+    if (name && namelen >= 2 && *(const unsigned short *)name == AF_UNIX)
+    {
+        // Linux's sockaddr_un is not a Winsock address: connect() there returns WSAENETDOWN (10050). A missing
+        // socket file is ENOENT, which is what aksusbd's clients expect
+        errno = 2; // ENOENT
+        log_info(">>> connect EXIT: AF_UNIX, returning -1 (ENOENT)");
+        return -1;
+    }
     struct sockaddr_in local;
     bindToLocalLink(s);
-    int ret = connect(s, toThisPc(name, &local), namelen);
+    int ret = connect(s, toServer(name, &local), namelen);
     if (ret == SOCKET_ERROR)
     {
         // A non-blocking connect in progress is WSAEWOULDBLOCK on Windows, EINPROGRESS on Linux
@@ -833,7 +954,7 @@ extern "C" int bridgeSendto(SOCKET fd, const char *buf, int len, int flags, cons
     else
     {
         struct sockaddr_in broadcast;
-        ret = sendto(s, buf, len, flags, toThisPc(toLanBroadcast(to, &broadcast), &local), tolen);
+        ret = sendto(s, buf, len, flags, toServer(toLanBroadcast(to, &broadcast), &local), tolen);
     }
     char text[32];
     if (ret == SOCKET_ERROR)
@@ -894,7 +1015,7 @@ extern "C" int bridgeSendmsg(SOCKET fd, const LinuxMsghdr *msg, int flags)
     if (isLocalLinkBroadcast((const struct sockaddr *)to))
         ret = sendToLocalLink(s, bufs, msg->msg_iovlen, flags & ~(0x4000 | 0x40), (const struct sockaddr *)to);
     else
-        ret = WSASendTo(s, bufs, msg->msg_iovlen, &sent, flags & ~(0x4000 | 0x40), toThisPc(msg->msg_name, &local),
+        ret = WSASendTo(s, bufs, msg->msg_iovlen, &sent, flags & ~(0x4000 | 0x40), toServer(msg->msg_name, &local),
                         msg->msg_name ? (int)msg->msg_namelen : 0, NULL, NULL) == SOCKET_ERROR
                   ? SOCKET_ERROR
                   : (int)sent;
@@ -1144,22 +1265,83 @@ extern "C" int bridgeGetsockopt(SOCKET fd, int level, int optname, char *optval,
     return ret;
 }
 
+// Linux i386's struct hostent: int h_addrtype and h_length, where Windows' are shorts. Copying Windows' as it is
+// gave the game h_addrtype 0x40002 instead of AF_INET: Initial D 5's ALL.Net thread refused naominet.jp's answer
+// and asked again forever, so it never sent PowerOn.
+struct LinuxHostent
+{
+    char *h_name;
+    char **h_aliases;
+    int32_t h_addrtype;
+    int32_t h_length;
+    char **h_addr_list;
+};
+
+// Windows' answer laid out in buf as Linux's: the addresses, their list, an empty alias list, the name
+static bool toLinuxHostent(const struct hostent *he, LinuxHostent *out, char *buf, size_t buflen)
+{
+    int count = 0;
+    while (he->h_addr_list && he->h_addr_list[count] && count < 16)
+        count++;
+    size_t len = he->h_length > 0 ? (size_t)he->h_length : 4;
+    size_t nameLen = he->h_name ? strlen(he->h_name) + 1 : 1;
+    size_t need = count * len + (count + 1) * sizeof(char *) + sizeof(char *) + nameLen + 2 * sizeof(char *);
+    if (!out || !buf || buflen < need)
+        return false;
+    uintptr_t p = ((uintptr_t)buf + sizeof(char *) - 1) & ~(uintptr_t)(sizeof(char *) - 1);
+    char **list = (char **)p;
+    char **aliases = list + count + 1;
+    char *data = (char *)(aliases + 1);
+    for (int i = 0; i < count; i++)
+    {
+        memcpy(data, he->h_addr_list[i], len);
+        list[i] = data;
+        data += len;
+    }
+    list[count] = nullptr;
+    aliases[0] = nullptr;
+    memcpy(data, he->h_name ? he->h_name : "", nameLen);
+    out->h_name = data;
+    out->h_aliases = aliases;
+    out->h_addrtype = he->h_addrtype;
+    out->h_length = (int32_t)len;
+    out->h_addr_list = list;
+    return true;
+}
+
 int NetworkBridge::bridgeGethostbyname_r(const char *name, void *ret, char *buf, size_t buflen, void **result, int *h_errnop)
 {
     std::lock_guard<std::mutex> lock(g_net_mutex);
-    struct hostent *he = gethostbyname(name);
+    struct hostent *he = gethostbyname(idServerName(name));
+    if (result)
+        *result = nullptr;
     if (!he)
     {
         if (h_errnop)
-            *h_errnop = WSAGetLastError();
-        if (result)
-            *result = nullptr;
+            *h_errnop = 1; // HOST_NOT_FOUND
         return -1;
     }
-    memcpy(ret, he, sizeof(struct hostent));
+    if (!toLinuxHostent(he, (LinuxHostent *)ret, buf, buflen))
+    {
+        if (h_errnop)
+            *h_errnop = 3; // NO_RECOVERY
+        return 34; // ERANGE
+    }
     if (result)
         *result = ret;
     return 0;
+}
+
+// gethostbyname: one argument, a static answer (it shared gethostbyname_r's bridge, a six-argument function)
+static struct hostent *bridgeGethostbyname(const char *name)
+{
+    static LinuxHostent answer;
+    static char buf[512];
+    std::lock_guard<std::mutex> lock(g_net_mutex);
+    struct hostent *he = gethostbyname(idServerName(name));
+    if (!he || !toLinuxHostent(he, &answer, buf, sizeof(buf)))
+        return nullptr;
+    return (struct hostent *)&answer;
 }
 
 int NetworkBridge::bridgeGethostbyaddr_r(const void *addr, int len, int type, void *ret, char *buf, size_t buflen, void **result,

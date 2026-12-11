@@ -3690,5 +3690,70 @@ Nouveaux jeux (build MinGW, mode agent, GPU NVIDIA, au 22/10 ; détail dans `BIL
   la pause puis rétablis (journal vJoy). Hummer (`-c hummer.ini`) : pause et reprise, sinus `85` à 203 s.
 - Une première capture lisait le FBO (l'image du jeu seule) et faisait croire la fenêtre absente.
 
+### Maximum Tune 3 / 3DX+ : LINK = AUTO (05/12)
+- `[Game.mt3]` / `[Game.mt3dx]` `LINK` : `OFF` (le menu de test décide, comme avant) ou `AUTO` ; `LINK_WAIT` (ms,
+  2500 par défaut). Le lanceur SOLO/LAN passe `--set Game.LINK=AUTO`.
+- `redirections/lanLink.c` : comme le LINK = AUTO de windowsloader. Broadcast UDP 50766 (le jeu prend 50765) sur le
+  réseau de `sharedLanAddress`, message `LLLINK1 <jeu> <tag> <numéro> <choisi> <âge>`. Écoute LINK_WAIT ms, puis le
+  plus petit numéro libre ; les bornes qui choisissent en même temps sont départagées par l'ordre de démarrage
+  (l'âge, à 300 ms près), puis l'adresse, puis le tag ; conflit vérifié 600 ms (4 essais). Ensuite annonce toutes
+  les 500 ms ; une borne qui se tait 5 s n'est plus comptée.
+- `patch.c` : `clTestMode::getPcbId` rend numéro - 1, `clTestMode::getTotalMachine` le plus grand numéro entendu
+  (trouvés par `findStaticFnAddr`, les mêmes symboles dans MT3 et 3DX+). `maximumTuneLinked` est vrai en AUTO :
+  eth0 est l'adresse du PC même seul, une borne qui démarre plus tard rejoint.
+- Vérifié ici avec 3 copies (dossiers d'écriture séparés) : bornes 1, 2, 3 dans l'ordre de démarrage, TOTAL MACHINE
+  3, PCB ID 0/1/2, le jeu démarre. Pas essayé entre deux bornes (les copies d'un PC ont la même adresse, le lien du
+  jeu ne peut pas s'y faire) ; le pare-feu doit laisser passer UDP 50766 pour linuxloader.exe.
+
+- Dead Heat et Maximum Heat 3D (même moteur, ELF avec symboles `clNet`) : `[Game.deadheat]` / `[Game.maxheat3d]`
+  LINK = AUTO. `clNet::setPcbId` (0 pour la borne 1, borné 0..3) et `clNet::setTotalMachine` (borné à 4) reçoivent
+  ceux du lien quoi que passe le menu de test (`trampolineHook`), `clNet::getTotalMachine` rend les bornes liées
+  maintenant ; l'adresse de Maximum Heat 3D va dans le réseau du PC même seul (`namcoLinkAddress`). Ici : borne 1
+  et 2 trouvées, puis le jeu s'arrête sur son contrôle de processeur Intel (« not built to run on the processor »,
+  ce PC), comme sans AUTO : pas vu en jeu.
+
+- Fenêtre de lancement (choix du propriétaire, 05/12) : l'écoute du début dure jusqu'à LINK_WAIT (10 s par défaut)
+  après le démarrage de la première borne encore en train de choisir (âge dans les messages) ; toutes les bornes
+  lancées dans la fenêtre choisissent ensemble et connaissent leur nombre (`lanLinkStartCount`), une borne lancée
+  quand les autres jouent attend 1,5 s. `lanLinkAddress(k)` donne l'adresse de la borne k. Essayé ici : deuxième
+  copie lancée 3 à 4 s après la première, les deux choisissent au même moment, total 2.
+- R-Tuned : sa SRAM (dossier d'écriture) prend LINK ID et nombre de bornes du lien (CRC refait, bloc recopié en
+  0x1c000), les adresses `rtunedIPs` celles des bornes trouvées. Ici, 2 copies : SRAM 1/2 et 2/2, le jeu démarre.
+  Sans SRAM (premier lancement), rien n'est changé : le jeu la fait, l'AUTO vaut au lancement suivant.
+- Tokyo Cop et Tuning Race : leurs `switch.bin` (save0 et save1, somme refaite). Tokyo Cop : maître (borne 1) ou
+  esclave, adresse du maître en +0x34, la sienne en +0x2c, 2 bornes au plus. Tuning Race : numéro de link en +0x5c,
+  `save0|1/switch.bin` relatifs au dossier du jeu. La copie de Tokyo Cop de la bibliothèque n'a que `home` : la
+  racine de l'image n'était pas reconnue (il faut `home`, `etc`, `lib`, `bin`), le jeu ne trouvait pas ses
+  `switch.bin` (« ERROR: Unable to open file! », aussi sans AUTO). La racine est maintenant aussi le dossier dont
+  `home` contient le jeu. Ici, 2 copies de Tokyo Cop : maître et esclave, le jeu démarre. Tuning Race plante ici
+  peu après le démarrage avec ou sans AUTO (accès mémoire, pas cherché) : `switch.bin` écrits, pas vu en jeu.
+- Cruis'n Blast : ses réglages `networked` (1) et `machineID` (numéro - 1) écrits comme le jeu les sauve (trois
+  copies, 0x14, SHA-1 du texte avec son zéro final par CryptoAPI, longueur, texte) ; son link trouve ensuite les
+  autres, une borne lancée plus tard aussi. Ici : fichiers lus par le jeu (« Network adjustment is on »), la
+  seconde copie s'arrête sur « Net_Init failed » (même port UDP 46500 sur un seul PC, attendu).
+- Hummer Extreme (SBST) : `clSqAppConf::setTotalMachine` (0x8159214) détourné. Il met LINK ID = numéro - 1
+  (`clSqAppConf` +8 et sauvegarde +0x50), TOTAL MACHINE = bornes lancées dans la fenêtre (+0xc, sauvegarde +0x54) et
+  le drapeau link (+4). Sa table de quatre adresses (0x9C2FE90) prend celles des bornes trouvées. Son eth0 est
+  l'adresse de la borne. Ici, 2 copies : LINK ID 1 et 2, TOTAL 2, les deux démarrent.
+- Sega Race TV : `CGameAssignSetting::GetCabinetID` (0x8178850, seul lecteur du CABINET ID, scène de connexion)
+  rend numéro - 1 (0 MAIN, 1 à 3 SUB), ou 4 (Stand Alone) pour une borne lancée seule. Le réglage du menu de test
+  n'est pas touché. `inet_addr` change 192.168.49.k (l'adresse du CABINET ID k - 1) en l'adresse de la borne k ;
+  eth0 et `GetLanParam` prennent celle de la borne. Ici, 2 copies : MAIN et SUB, les deux démarrent ; la recherche
+  du MAIN n'est pas vue (un seul PC).
+- OutRun 2 SP SDX Rev A : `asgGetLinkId` et `asgGetTotalMachine` (0x80598c2, 0x80598d6) rendent le numéro et les
+  bornes lancées dans la fenêtre (1 seul : pas de link). Trampoline sur `nlCbPrepare` (0x8107924) :
+  - l'adresse et le masque passés au jeu (ceux de l'EEPROM) deviennent ceux du PC, pour son broadcast ;
+  - après l'appel, la table des adresses des nœuds (0x8670c70, textes en 0x8670c80) prend celles des bornes
+    trouvées. Le jeu les calculait « adresse - LINK ID + n », et `recvThread` reconnaît chaque nœud à l'adresse
+    source : les PC n'ont donc plus besoin d'adresses qui se suivent.
+
+  Ici, 2 copies : LINK ID 1 et 2, TOTAL 2, « network ready » nœud 1 et 2 sur 2. Pas la Rev 0 (`OUTRUN_2_SP_SDX_SBMB`,
+  autres adresses).
+- Initial D 4 Export Rev B à D et Initial D 5 Export 2.0 (et Rev A) : deux sièges. Le numéro du link devient
+  `ID_SEAT` (1 ou 2, le détour de `getSeatNumber` existant), les deux adresses `ID_IP_SEAT_1` et 2 (la table du jeu,
+  patchée aussi sans `ENABLE_NETWORK_PATCHES`), eth0 l'adresse de la borne ; une borne lancée seule joue seule
+  (`ID_SEAT` S). Les autres versions (Initial D 4 japonais, sans table) n'ont pas l'option. Ici, 2 copies de chacun
+  (ID4 Export Rev D, ID5 Export 2.0) : sièges 1 et 2 lus par le jeu, les deux démarrent.
+
 ## Diagnostic temporaire
 Tout retiré le 19/10 (hooks SRTV, captures BMP, journal des trames, aides de test du picker).
