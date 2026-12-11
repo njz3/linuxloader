@@ -270,13 +270,24 @@ static void wheelSine(float strength, int periodMs)
     wheelUpdate(wheelSineId, &effect);
 }
 
+// The game's own gain ([Game.<short name>] FFB_GAIN) as a factor; 0, AUTO: the gain 83 it asks made up for, as the
+// strong motor of its cabinet would (83 at 64, half its scale, gives 2)
+static float gameGain(void)
+{
+    int percent = getConfig()->ffbGameGain;
+    if (percent > 0)
+        return (float)percent / 100.0f;
+    return board.gain > 0 ? 127.0f / (float)board.gain : 1.0f;
+}
+
 // An output of the board as a fraction of the wheel's strength: the value, on the board's 0..127 scale, times the
-// gain 83/127, held within the cap 81 (measured on a board: the cap applies after the gain), then FFB_STRENGTH.
+// gain 83/127, held within the cap 81 (measured on a board: the cap applies after the gain), then FFB_STRENGTH and the
+// game's own gain. The wheel's calls hold the result within its range.
 static float boardOutput(float value)
 {
     float out = value * (float)board.gain / 127.0f;
     out = SDL_clamp(out, -(float)board.maxForce, (float)board.maxForce);
-    return out / 127.0f * (float)getConfig()->ffbStrength / 100.0f;
+    return out / 127.0f * (float)getConfig()->ffbStrength / 100.0f * gameGain();
 }
 
 // Index 0 of a page taken as the duration of each sample, in milliseconds. OutRun writes 0x10 in all its pages,

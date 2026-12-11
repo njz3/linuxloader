@@ -54,6 +54,12 @@ static bool driveBoard(void)
     return outrun() || hummer() || initialD() || crc() == SEGA_RACE_TV_SBPF || crc() == R_TUNED_SBQW;
 }
 
+// The games whose force feedback goes through the loader's servo board model (forceFeedback.c)
+static bool servoBoard(void)
+{
+    return driveBoard() || group() == GROUP_DEAD_HEAT || group() == GROUP_GAELCO || crc() == CRUISN_BLAST;
+}
+
 // The Lindbergh games: their JVS I/O board through the base board (not Namco's N2 games, not Gaelco's)
 static bool lindberghJvs(void)
 {
@@ -131,6 +137,11 @@ const GameOption gameOptionTable[] = {
         "without force feedback. Ignored with the emulated drive board, which passes them."),
      GAME_OPTION_SWITCH, FIELD(skipOutrunCabinetCheck), false,
      NULL, NULL, 0, 1, true, outrun},
+    {"FFB_GAIN", N_("Force feedback gain"),
+     N_("This game's force, in percent, on top of the Force feedback strength. 0 (Auto): the gain the game asks of its "
+        "servo board made up for, as a real cabinet's strong motor would give it: a game asking 50 % gets 200 % (OutRun 2, "
+        "Hummer); one asking its full gain, 100 %. The game's own force cap still applies."),
+     GAME_OPTION_RANGE, FIELD(ffbGameGain), false, NULL, NULL, 0, 400, false, servoBoard},
     {"HUMMER_FLICKER_FIX", N_("Fix the flickering"), N_("A shader patch for the flickering some graphics cards show."),
      GAME_OPTION_SWITCH, FIELD(hummerFlickerFix), false, NULL, NULL, 0, 1, true, hummer},
     {"EMULATE_ID_CARDREADER", N_("Emulate the card reader"), N_("The players' cards kept in files (Cards section)."),

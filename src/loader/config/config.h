@@ -383,6 +383,8 @@ typedef struct
     int ffbSpringGain;
     int ffbDamperGain;
     int ffbSineGain;
+    int ffbGameGain; // [Game.<short name>] FFB_GAIN: this game's force in percent; 0 (AUTO) makes up for the gain it
+                     // asks of its servo board (83: 50 % gives 200 %)
     char ffbDevice[128]; // [ForceFeedback] FFB_DEVICE: AUTO or the name of the device the effects go to
     char gamesDir[MAX_PATH_LENGTH]; // [Launcher] GAMES_DIR: the folder the game picker lists
     char language[16];              // [Launcher] LANGUAGE: auto, en or a lang/*.po's name (fr)

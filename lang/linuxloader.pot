@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Lindbergh Loader\n"
 "Report-Msgid-Bugs-To: https://github.com/njz3/linuxloader/issues\n"
-"POT-Creation-Date: 2026-11-18 22:57+0100\n"
+"POT-Creation-Date: 2026-12-11 13:41+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1284,6 +1284,19 @@ msgid ""
 "For a cabinet without a drive board: the drive board and tower checks of the "
 "start skipped, the wheel then without force feedback. Ignored with the "
 "emulated drive board, which passes them."
+msgstr ""
+
+#: src/loader/config/gameOptions.c
+msgid "Force feedback gain"
+msgstr ""
+
+#: src/loader/config/gameOptions.c
+msgid ""
+"This game's force, in percent, on top of the Force feedback strength. 0 "
+"(Auto): the gain the game asks of its servo board made up for, as a real "
+"cabinet's strong motor would give it: a game asking 50 % gets 200 % (OutRun "
+"2, Hummer); one asking its full gain, 100 %. The game's own force cap still "
+"applies."
 msgstr ""
 
 #: src/loader/config/gameOptions.c

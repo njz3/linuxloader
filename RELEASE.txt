@@ -8,6 +8,13 @@ Configuration: README.md (linking cabinets) and the comments of a new linuxloade
 (linuxloader.exe --create config <folder>).
 
 
+3.0.15 -16 (2026-12-11)
+-----------------------
+- A force feedback gain for each game: FFB_GAIN in its [Game.<short name>] section, also on its
+  Game options page, 0 to 400 %. By default (0, Auto) it makes up for the gain the game asks of its
+  servo board, as a cabinet's strong motor would: OutRun 2 and Hummer ask 50 % and now get 200 %;
+  games asking their full gain are unchanged. The game's own force cap still applies.
+
 3.0.15 -15 (2026-11-26)
 -----------------------
 - RELEASE.txt (these notes) in the release archive. Same program as -13 and -14.

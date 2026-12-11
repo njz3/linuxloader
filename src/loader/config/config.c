@@ -237,6 +237,7 @@ void setDefaultValues(EmulatorConfig *cfg)
     cfg->ffbSpringGain = 100;
     cfg->ffbDamperGain = 100;
     cfg->ffbSineGain = 100;
+    cfg->ffbGameGain = 0;
     strcpy(cfg->ffbDevice, "AUTO");
     strcpy(cfg->gamesDir, "");
     strcpy(cfg->language, "auto");

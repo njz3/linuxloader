@@ -4,7 +4,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Lindbergh Loader\n"
 "Report-Msgid-Bugs-To: https://github.com/njz3/linuxloader/issues\n"
-"POT-Creation-Date: 2026-11-18 22:57+0100\n"
+"POT-Creation-Date: 2026-12-11 13:41+0100\n"
 "PO-Revision-Date: 2026-10-28 15:00+0100\n"
 "Last-Translator: njz3\n"
 "Language-Team: French\n"
@@ -1364,6 +1364,24 @@ msgstr ""
 "Pour une borne sans carte servo : les contrôles de la carte servo et de la "
 "tour au démarrage sont sautés, le volant est alors sans retour de force. "
 "Sans effet avec la carte servo émulée, qui les passe."
+
+#: src/loader/config/gameOptions.c
+msgid "Force feedback gain"
+msgstr "Gain du retour de force"
+
+#: src/loader/config/gameOptions.c
+msgid ""
+"This game's force, in percent, on top of the Force feedback strength. 0 "
+"(Auto): the gain the game asks of its servo board made up for, as a real "
+"cabinet's strong motor would give it: a game asking 50 % gets 200 % (OutRun "
+"2, Hummer); one asking its full gain, 100 %. The game's own force cap still "
+"applies."
+msgstr ""
+"La force de ce jeu, en pourcentage, en plus de l'intensité du retour de "
+"force. 0 (Auto) : le gain que le jeu demande à sa carte servo est compensé, "
+"comme le moteur puissant d'une vraie borne le rendrait : un jeu qui demande "
+"50 % reçoit 200 % (OutRun 2, Hummer), un jeu qui demande tout son gain, 100 %. "
+"Le plafond de force du jeu s'applique toujours."
 
 #: src/loader/config/gameOptions.c
 msgid "Fix the flickering"
