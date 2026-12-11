@@ -14,6 +14,16 @@ Configuration: README.md (linking cabinets) and the comments of a new linuxloade
   Game options page, 0 to 400 %. By default (0, Auto) it makes up for the gain the game asks of its
   servo board, as a cabinet's strong motor would: OutRun 2 and Hummer ask 50 % and now get 200 %;
   games asking their full gain are unchanged. The game's own force cap still applies.
+- From Legired (pull requests 1 and 2), all off by default:
+  - LINK = AUTO in a linking game's [Game.<short name>] section: the cabinets that start the game
+    find each other on the network (UDP 50766) and take their numbers from it, the first started
+    being cabinet 1 (Maximum Tune 3 and 3DX+, Dead Heat, Maximum Heat 3D, R-Tuned, Tuning Race,
+    Tokyo Cop, Cruis'n Blast, Hummer Extreme, SEGA Race TV, OutRun 2 Rev A, Initial D 4 / 5 Export);
+  - real card readers (CARD_READER: PC/SC such as ACR122U or Sony RC-S300/380, PN532, Sega, AIC
+    Pico): the card held to it picks the player's card;
+  - [Cards] ARCSERVER: Initial D 4 / 5's and Maximum Tune 3 / 3DX+'s cards kept on an ArcServer,
+    picked by the Aime access code; Initial D 4 / 5 online through it;
+  - [Network] ID_SEAT: Initial D 4 and 5's seat in place of the test menu's.
 
 3.0.15 -15 (2026-11-26)
 -----------------------
