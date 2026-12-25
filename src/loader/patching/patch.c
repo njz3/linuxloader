@@ -1110,6 +1110,26 @@ static void idSeatOverride(void)
     log_warn("Initial D: cBackup_eeprom::getSeatNumber not found, ID_SEAT ignored");
 }
 
+// Initial D 5's cBackup_eeprom::isUseServerBox. With a shop's server box the game leaves the in-store battle to it:
+// with none here, two linked cabinets would never see each other (cStorePairLinkMonitor is not made). Without the box
+// the game does not go online, so a cabinet alone, its seat 0 or the seats' addresses not set, keeps it: ArcServer
+// answers ALL.Net and INID. The answer stays the first one: the link is made once, the settings can change later.
+static int id5UseServerBox(void *eeprom)
+{
+    static int answer = -1;
+    if (answer < 0)
+    {
+        const EmulatorConfig *config = getConfig();
+        int seat = idSeatValue >= 0 ? idSeatValue : ((const uint8_t *)eeprom)[0x23] & 0x7F;
+        bool addresses = config->idIpSeat1[0] && config->idIpSeat2[0];
+        bool linked = seat != 0 && addresses && (config->enableNetworkPatches || lanLinkCabinet());
+        answer = !linked;
+        if (linked)
+            log_warn("Initial D 5: seat %d linked to the other cabinet, not online", seat);
+    }
+    return answer;
+}
+
 // Initial D 5 with the server box in use (isUseServerBox): seqInitNetwork::tickInitStoreNetwork waits up to 180 s
 // (add eax,0x2bf20) for the shop's server box (cStoreMonitor), "Initializing IN-SHOP Network...", then goes on without
 // it. There is no box here: 5 s, then ALL.Net (ArcServer) as before.
@@ -2511,7 +2531,7 @@ int initPatch()
             patchMemoryFromString(0x0845843b, "eb60");         // tickInitAddress
             patchMemoryFromString(0x08455584, "C0270900");     // tickInitStoreNetwork
             detourFunction(0x08943eb6, stubRetZero);           // amOsinfoExecDhcpNic
-            detourFunction(0x085135e0, stubRetOne);            // isUseServerBox: online, ArcServer answers ALL.Net and INID
+            detourFunction(0x085135e0, id5UseServerBox);       // isUseServerBox
             patchMemoryFromString(0x084592be, "30B5E3");       // seqInitWheel
             detourFunction(0x084fa3ae, stubRetZero);           // doesNeedRollerCleaning
             detourFunction(0x084fa3ca, stubRetZero);           // doesNeedStockerCleaning
@@ -2614,7 +2634,7 @@ int initPatch()
             patchMemoryFromString(0x084587cb, "eb60");         // tickInitAddress
             patchMemoryFromString(0x08455914, "C0270900");     // tickInitStoreNetwork
             detourFunction(0x08944106, stubRetZero);           // amOsinfoExecDhcpNic
-            detourFunction(0x08513810, stubRetOne);            // isUseServerBox: online, ArcServer answers ALL.Net and INID
+            detourFunction(0x08513810, id5UseServerBox);       // isUseServerBox
             patchMemoryFromString(0x0845964e, "40b3e3");       // seqInitWheel
             detourFunction(0x084fa5de, stubRetZero);           // doesNeedRollerCleaning
             detourFunction(0x084fa5fa, stubRetZero);           // doesNeedStockerCleaning

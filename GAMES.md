@@ -399,8 +399,9 @@ for Export 2.0 and 2.0 Rev A only), and:
 **Force feedback**: Sega servoboard, as Stage 4 Export. The test menu's FORCE FEEDBACK passes; its "CHECKING" takes
 about 21 seconds.
 
-**Link**: 2 cabinets, as a pair (Export 2.0 and 2.0 Rev A). Proven with Export 2.0 (3 November 2026); a later attempt,
-with -21, stopped at the choice of the car.
+**Link**: 2 cabinets, as a pair (Export 2.0 and 2.0 Rev A). Proven with Export 2.0 on two cabinets, a whole race
+(25 December 2026); the in-store battle is greyed in the releases before -33. Linked, the game is not online (ArcServer);
+with SEAT NUMBER 0, it is.
 
 - The same `[Network]` keys as Stage 4 Export; `LINK_ID` is written for Export 2.0 only, not for 2.0 Rev A. By hand:
   GAME ASSIGNMENTS, SERVER BOX, then SEAT NUMBER A1 and A2.
