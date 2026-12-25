@@ -159,8 +159,10 @@ static int httpRequest(const char *method, const char *path, const uint8_t *body
     char head[512];
     int headLen = snprintf(head, sizeof(head),
                            "%s %s HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: linuxloader\r\nConnection: close\r\n"
-                           "Content-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n",
-                           method, path, host, port, bodyLen);
+                           "Content-Type: %s\r\nContent-Length: %d\r\n\r\n",
+                           method, path, host, port,
+                           strcmp(method, "POST") == 0 ? "application/x-www-form-urlencoded" : "application/octet-stream",
+                           bodyLen);
     if (!sendAll(s, head, headLen) || (bodyLen > 0 && !sendAll(s, body, bodyLen)))
     {
         idCloseSocket(s);

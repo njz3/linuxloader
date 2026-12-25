@@ -2,6 +2,7 @@
 
 #include "hardware/lindbergh/cardReader.h"
 #include "hardware/lindbergh/idCardServer.h"
+#include "hardware/lindbergh/keychip.h"
 #include "hardware/lindbergh/baseBoard.h"
 #include "hardware/lindbergh/driveBoard.h"
 #include "hardware/lindbergh/eeprom.h"
@@ -130,6 +131,8 @@ void initMain(char *configPath, char *controlsPath)
     if (initEeprom() != 0)
         exit(1);
     log_info("EEPROM initialized");
+
+    keychipInit(); // before the cards are read from ArcServer: it may refuse a cabinet it does not know
 
     if (initPatch() != 0)
         exit(1);

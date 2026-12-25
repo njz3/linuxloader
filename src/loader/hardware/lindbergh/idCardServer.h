@@ -30,8 +30,9 @@ extern "C"
     // A card is inside: the game may still write its file
     bool idCardInGame(void);
 
-    // One HTTP request to [Cards] ARCSERVER for another game's card (Maximum Tune 3's, n2CardPrinter.c): the status,
-    // -1 when the server is not set or did not answer; the answer's body in out (*outLen bytes, at most outMax)
+    // One HTTP request to [Cards] ARCSERVER for something else than these cards (Maximum Tune 3's, n2CardPrinter.c; the
+    // keychip, keychip.c): the status, -1 when the server is not set or did not answer; the answer's body in out
+    // (*outLen bytes, at most outMax). A POST's body is a form
     int arcServerRequest(const char *method, const char *path, const uint8_t *body, int bodyLen, uint8_t *out,
                          int outMax, int *outLen);
 

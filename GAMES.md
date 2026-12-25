@@ -332,7 +332,8 @@ plays, alone and linked, also with the French texts of a translated copy. Rev B 
 
 In `[Cards]`: `ID_CARDFILE_AUTOLOAD` (`true`) presents the card by itself when the game asks for it, otherwise
 `CardInsert` does; `ID_CARDFOLDER` is the cards' folder; `ARCSERVER` and `AIME_ACCESS_CODE` keep the card on an
-ArcServer (contributed by Legired, not tried by this fork).
+ArcServer (contributed by Legired, not tried by this fork). `KEYCHIP` in
+`[Network]` is the keychip that server gave the cabinet, for one that refuses the others: the same as windowsloader's.
 
 **Controls**:
 
@@ -576,7 +577,8 @@ checked on recordings (attract music, engine, race music).
 
 With cards, `CardInsert` offers `CARDFILE_01` of `[Cards]` (`Card_01.crd`) to the reader. Without a card, "Purchase a
 new card?" makes a new one, which the game writes and prints. Cards made for another cabinet or version are refused.
-`ARCSERVER` and `AIME_ACCESS_CODE` keep the card on an ArcServer (contributed by Legired, not tried by this fork).
+`ARCSERVER` and `AIME_ACCESS_CODE` keep the card on an ArcServer (contributed by Legired, not tried by this fork). `KEYCHIP` in
+`[Network]` is the keychip that server gave the cabinet, for one that refuses the others: the same as windowsloader's.
 
 **Controls**:
 

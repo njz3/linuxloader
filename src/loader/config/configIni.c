@@ -326,6 +326,9 @@ int createDefaultIni(const char *filePath)
     iniOut(&out, "[Network]\n");
     iniOut(&out, "# If true, the loader will apply the following network patches depending on the game\n");
     iniOut(&out, "ENABLE_NETWORK_PATCHES = %s\n\n", defaults.enableNetworkPatches ? "true" : "false");
+    iniOut(&out, "# Initial D 4 and 5, Maximum Tune 3: the keychip the online server ([Cards] ARCSERVER) gave this cabinet, for a\n");
+    iniOut(&out, "# server that refuses the ones it does not know: the 11 characters it shows (A69E01K0427), or the full 16\n");
+    iniOut(&out, "# (A69E-01K04270000). The same as windowsloader's. Empty, or without ARCSERVER: nothing is sent\nKEYCHIP = \"%s\"\n\n", defaults.keychip);
     iniOut(&out, "# Sets the name of the Network Interface Card\nNIC_NAME = \"enp0s1\"\n\n");
     iniOut(&out, "# Initial D 4 Export and Initial D 5 link: the address of the cabinet set to seat 1 (test menu, GAME\n");
     iniOut(&out, "# ASSIGNMENTS, SEAT NUMBER), the same on both cabinets\nID_IP_SEAT_1 = \"192.168.1.2\"\n\n");
