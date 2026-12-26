@@ -270,6 +270,7 @@ void setDefaultValues(EmulatorConfig *cfg)
     cfg->touchCursorHeight = 32;
     cfg->mj4EnabledAtT = 0;
     cfg->enableNetworkPatches = 1;
+    strcpy(cfg->keychip, "");
     cfg->outputsNetwork = 0;
     cfg->outputsMode = OUTPUTS_MODE_NETWORK;
     cfg->outputsNetworkPort = 8000;
@@ -677,6 +678,7 @@ void applyIniConfig(EmulatorConfig *config, const IniConfig *ini)
 
     // [Network]
     config->enableNetworkPatches = getInt(ini, "Network", "ENABLE_NETWORK_PATCHES", config->enableNetworkPatches);
+    getString(ini, "Network", "KEYCHIP", config->keychip, sizeof(config->keychip));
     config->outputsNetwork = getInt(ini, "Outputs", "OUTPUTS_NETWORK", config->outputsNetwork);
     {
         char modeValue[32] = "";

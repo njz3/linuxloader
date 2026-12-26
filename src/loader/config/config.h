@@ -384,6 +384,7 @@ typedef struct
     int touchCursorHeight;
     int mj4EnabledAtT;
     int enableNetworkPatches;
+    char keychip[32]; // [Network] KEYCHIP: the keychip ARCSERVER gave this cabinet (keychip.h)
     int outputsNetwork; // [Outputs] OUTPUTS_NETWORK: the outputs sent, the way OUTPUTS_MODE says
     int outputsMode;    // [Outputs] OUTPUTS_MODE: OUTPUTS_MODE_NETWORK or OUTPUTS_MODE_WINDOWS
     int outputsNetworkPort;
