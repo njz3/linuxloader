@@ -8,6 +8,14 @@ Configuration: README.md (linking cabinets) and the comments of a new linuxloade
 (linuxloader.exe --create config <folder>).
 
 
+3.0.15 -34 (2026-12-26)
+-----------------------
+- SEGA Race TV: ASPECT_RATIO 16:9 or 21:9 draws the race wider (contributed by Endprodukt).
+- SEGA Race TV: screen effects drawn at the resolution chosen, sharper in 4:3 too.
+- SEGA Race TV: FFB_PHYSICS, off by default, adds effects worked out from the car (contributed by Endprodukt).
+- Initial D 4 and 5, Maximum Tune 3: [Network] KEYCHIP, for an ArcServer that asks for it (contributed by Legired).
+Tried on two cabinets with a simulated wheel; not with a real wheel, a real ArcServer, nor Linux.
+
 3.0.15 -33 (2026-12-25)
 -----------------------
 - Initial D 5 Export 2.0: the in-store battle of two linked cabinets works again. Linked, the game is not online.
